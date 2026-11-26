@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import plugin from "../index.ts";
-import { buildDiscovery, isChatModel, parseAvailability, parseCatalog } from "../lib.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	buildDiscovery,
+	defaultAuthFiles,
+	isChatModel,
+	parseAvailability,
+	parseCatalog,
+	storedKey,
+} from "../lib.ts";
 
 /**
  * Trimmed capture from CLIProxyAPI 8.1.4 `GET /v1/models?client_version=1`
@@ -93,6 +103,31 @@ describe("buildDiscovery", () => {
 	});
 });
 
+describe("stored keys", () => {
+	test("looks in OpenCode's auth store, then Pi's agent dir, then Pi's default", () => {
+		expect(defaultAuthFiles({}, "/h")).toEqual([
+			"/h/.local/share/opencode/auth.json",
+			"/h/.pi/agent/auth.json",
+		]);
+		expect(
+			defaultAuthFiles({ XDG_DATA_HOME: "/data", PI_CODING_AGENT_DIR: "~/.pi/agent-bb/" }, "/h"),
+		).toEqual(["/data/opencode/auth.json", "/h/.pi/agent-bb/auth.json", "/h/.pi/agent/auth.json"]);
+		// The same directory twice is read once.
+		expect(defaultAuthFiles({ PI_CODING_AGENT_DIR: "/h/.pi/agent" }, "/h")).toHaveLength(2);
+	});
+
+	test("reads the provider's key and ignores anything else", () => {
+		expect(storedKey({ cliproxyapi: { type: "api", key: " k " } }, "cliproxyapi")).toBe("k");
+		expect(storedKey({ other: { type: "api", key: "k" } }, "cliproxyapi")).toBeUndefined();
+		expect(
+			storedKey({ cliproxyapi: { type: "oauth", access: "a" } }, "cliproxyapi"),
+		).toBeUndefined();
+		expect(storedKey({ cliproxyapi: { key: "" } }, "cliproxyapi")).toBeUndefined();
+		expect(storedKey(["k"], "cliproxyapi")).toBeUndefined();
+		expect(storedKey(null, "cliproxyapi")).toBeUndefined();
+	});
+});
+
 describe("plugin setup", () => {
 	interface Registered {
 		info: Record<string, unknown>;
@@ -162,7 +197,8 @@ describe("plugin setup", () => {
 
 		try {
 			const cleanup = (await plugin.setup({
-				options: { refreshMs: 0, ...overrides },
+				// No auth files unless a test passes its own: never read the machine's real ones.
+				options: { refreshMs: 0, authFiles: [], ...overrides },
 				provider: {
 					transform: async (cb: (editor: { add(input: Registered): void }) => void) => {
 						// Reload replays the active transforms against mutated state; the
@@ -259,6 +295,43 @@ describe("plugin setup", () => {
 		} finally {
 			await setup.done();
 			delete process.env.CLIPROXY_API_KEY_TEST;
+			delete process.env.CLI_PROXY_API_KEY_TEST;
+		}
+	});
+
+	test("falls back to the first auth file that stores a key when no env var is set", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "cliproxy-auth-"));
+		const empty = join(dir, "opencode.json");
+		const pi = join(dir, "pi.json");
+		writeFileSync(empty, JSON.stringify({ other: { type: "api", key: "nope" } }));
+		writeFileSync(pi, JSON.stringify({ cliproxyapi: { type: "api", key: "stored-value" } }));
+		const setup = await setupWith({
+			apiKeyEnv: "CLI_PROXY_API_KEY_UNSET_TEST",
+			authFiles: [join(dir, "missing.json"), empty, pi],
+		});
+		try {
+			const discovery = setup.requests.filter((r) => r.url.includes("/v1/models"));
+			expect(discovery).toHaveLength(2);
+			for (const request of discovery)
+				expect(request.headers.authorization).toBe("Bearer stored-value");
+			const settings = setup.registered[0].info.settings as Record<string, unknown>;
+			expect(settings.apiKey).toBe("stored-value");
+		} finally {
+			await setup.done();
+		}
+	});
+
+	test("prefers a set env var over a stored key", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "cliproxy-auth-"));
+		const pi = join(dir, "pi.json");
+		writeFileSync(pi, JSON.stringify({ cliproxyapi: { type: "api", key: "stored-value" } }));
+		process.env.CLI_PROXY_API_KEY_TEST = "env-value";
+		const setup = await setupWith({ apiKeyEnv: "CLI_PROXY_API_KEY_TEST", authFiles: [pi] });
+		try {
+			const discovery = setup.requests.find((r) => r.url.endsWith("/v1/models"));
+			expect(discovery?.headers.authorization).toBe("Bearer env-value");
+		} finally {
+			await setup.done();
 			delete process.env.CLI_PROXY_API_KEY_TEST;
 		}
 	});

@@ -19,17 +19,24 @@
  * and drops models whose channels were removed.
  *
  * Auth: the CLIProxyAPI client api key is read from the first set variable in
- * apiKeyEnv (default $CLI_PROXY_API_KEY, then $CLIPROXY_API_KEY). Never put
- * the key in opencode.jsonc — this directory is tracked in dotfiles.
+ * apiKeyEnv (default $CLI_PROXY_API_KEY, then $CLIPROXY_API_KEY); without one,
+ * from the first authFiles entry that stores a key for providerID (default:
+ * OpenCode's auth.json, then Pi's). The fallback matters where OpenCode does
+ * not inherit a login shell's environment, such as under bb's system service.
+ * Never put the key in opencode.jsonc — this directory is tracked in dotfiles.
  *
  * Inert unless registered in `plugins`; this repo enables it in
  * opencode/opencode.jsonc with:
  *   "plugins": [{ "package": "./plugins/opencode-cliproxy", "options": {} }]
  */
 
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { Model, Plugin } from "@opencode/plugin";
 import {
 	buildDiscovery,
+	defaultAuthFiles,
+	storedKey,
 	isChatModel,
 	parseAvailability,
 	parseCatalog,
@@ -43,6 +50,8 @@ export interface Options {
 	baseURL?: string;
 	/** Env var(s) holding the client api key; the first set one wins. */
 	apiKeyEnv?: string | string[];
+	/** auth.json files to read the key from when no apiKeyEnv variable is set; [] disables. */
+	authFiles?: string[];
 	/** OpenCode provider id (model references become <providerID>/<model>). */
 	providerID?: string;
 	/** Display name in /models. */
@@ -56,6 +65,7 @@ export interface Options {
 interface Resolved {
 	baseURL: string;
 	apiKeyEnv: string[];
+	authFiles: string[];
 	providerID: string;
 	displayName: string;
 	refreshMs: number;
@@ -72,6 +82,9 @@ function resolveOptions(raw: unknown): Resolved {
 				: Array.isArray(o.apiKeyEnv)
 					? o.apiKeyEnv
 					: [o.apiKeyEnv],
+		authFiles: Array.isArray(o.authFiles)
+			? o.authFiles.map((file) => file.replace(/^~(?=\/|$)/, homedir()))
+			: defaultAuthFiles(process.env, homedir()),
 		providerID: o.providerID ?? "cliproxyapi",
 		displayName: o.displayName ?? "CLIProxyAPI",
 		refreshMs: typeof o.refreshMs === "number" && o.refreshMs >= 0 ? o.refreshMs : 300_000,
@@ -80,6 +93,28 @@ function resolveOptions(raw: unknown): Resolved {
 }
 
 const warn = (message: string) => console.warn(`[opencode-cliproxy] ${message}`);
+
+/**
+ * The client api key: the first set apiKeyEnv variable, else the first auth
+ * file storing one for providerID. Unreadable or missing files are skipped.
+ */
+function resolveApiKey(o: Resolved): string | undefined {
+	for (const name of o.apiKeyEnv) {
+		const value = process.env[name];
+		if (value) return value;
+	}
+	for (const file of o.authFiles) {
+		let auth: unknown;
+		try {
+			auth = JSON.parse(readFileSync(file, "utf8"));
+		} catch {
+			continue;
+		}
+		const key = storedKey(auth, o.providerID);
+		if (key) return key;
+	}
+	return undefined;
+}
 
 async function getJson(
 	url: string,
@@ -91,11 +126,11 @@ async function getJson(
 	return response.json();
 }
 
-/** Both endpoints in parallel; the key is resolved per refresh so env changes apply. */
+/** Both endpoints in parallel; the key is resolved per refresh so env and auth file changes apply. */
 async function discover(
 	o: Resolved,
 ): Promise<{ ids: string[]; catalog: Map<string, CatalogEntry> }> {
-	const apiKey = o.apiKeyEnv.map((name) => process.env[name]).find(Boolean);
+	const apiKey = resolveApiKey(o);
 	const headers: Record<string, string> = {
 		Accept: "application/json",
 		...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -132,10 +167,10 @@ export default Plugin.define({
 		const o = resolveOptions(ctx.options);
 		if ((ctx.options as Options)?.enabled === false) return;
 
-		const apiKey = o.apiKeyEnv.map((name) => process.env[name]).find(Boolean);
+		const apiKey = resolveApiKey(o);
 		if (!apiKey)
 			warn(
-				`none of $${o.apiKeyEnv.join(", $")} is set; discovery and requests go out unauthenticated`,
+				`none of $${o.apiKeyEnv.join(", $")} is set and no auth file stores a "${o.providerID}" key; discovery and requests go out unauthenticated`,
 			);
 
 		// Same fields Provider.Info.empty(o.providerID) yields; built explicitly to

@@ -141,3 +141,28 @@ export function buildDiscovery(
 	}
 	return { catalog, missing };
 }
+
+/**
+ * Where a stored CLIProxyAPI key may live, in lookup order: OpenCode's own
+ * auth store (`opencode auth login`), then Pi's (`PI_CODING_AGENT_DIR`, then
+ * the default `~/.pi/agent`). Both map a provider id to `{ type, key }`.
+ * Lets hosts that do not inherit a login shell's environment (such as a
+ * system service) still authenticate.
+ */
+export function defaultAuthFiles(env: Record<string, string | undefined>, home: string): string[] {
+	const dataHome = env.XDG_DATA_HOME?.trim() || `${home}/.local/share`;
+	const files = [`${dataHome}/opencode/auth.json`];
+	const piDir = env.PI_CODING_AGENT_DIR?.trim();
+	if (piDir) files.push(`${piDir.replace(/^~(?=\/|$)/, home).replace(/\/+$/, "")}/auth.json`);
+	files.push(`${home}/.pi/agent/auth.json`);
+	return [...new Set(files)];
+}
+
+/** The api key stored for `providerID` in a parsed auth.json, if any. */
+export function storedKey(auth: unknown, providerID: string): string | undefined {
+	if (typeof auth !== "object" || auth === null || Array.isArray(auth)) return undefined;
+	const entry = (auth as Record<string, unknown>)[providerID];
+	if (typeof entry !== "object" || entry === null) return undefined;
+	const key = (entry as { key?: unknown }).key;
+	return typeof key === "string" && key.trim() !== "" ? key.trim() : undefined;
+}

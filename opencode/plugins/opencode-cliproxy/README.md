@@ -43,9 +43,14 @@ have none.
 
 - Base URL: `baseURL` option, else `http://127.0.0.1:8317/v1`.
 - API key: first set variable of `apiKeyEnv` (default `$CLI_PROXY_API_KEY` — the same
-  variable pi's extension and `models.json` use — then `$CLIPROXY_API_KEY`).
+  variable pi's extension and `models.json` use — then `$CLIPROXY_API_KEY`); without one,
+  the `providerID` entry (`{ "type": "api", "key": … }`) of the first `authFiles` file
+  that has one: OpenCode's `auth.json` (`opencode auth login`), then Pi's
+  (`$PI_CODING_AGENT_DIR/auth.json`, then `~/.pi/agent/auth.json`).
 
-The key is read from the OpenCode server's environment, never from tracked config.
+The key comes from the OpenCode server's environment or an auth store, never from tracked
+config. The auth-store fallback is what lets OpenCode under bb's system service, which
+does not inherit a login shell's environment, reach the proxy.
 
 ```jsonc
 // opencode.jsonc (already registered in this repo)
@@ -59,6 +64,7 @@ The key is read from the OpenCode server's environment, never from tracked confi
 | `enabled`     | `true`                                      | Set `false` to skip the plugin                |
 | `baseURL`     | `http://127.0.0.1:8317/v1`                  | CLIProxyAPI OpenAI-compatible endpoint        |
 | `apiKeyEnv`   | `["CLI_PROXY_API_KEY", "CLIPROXY_API_KEY"]` | Env vars; first set one provides the api key  |
+| `authFiles`   | OpenCode's, then Pi's `auth.json`           | Key fallback when no env var is set; `[]` off |
 | `providerID`  | `cliproxyapi`                               | OpenCode provider id                          |
 | `displayName` | `CLIProxyAPI`                               | Name shown in `/models`                       |
 | `refreshMs`   | `300000`                                    | Discovery poll interval; `0` disables polling |
