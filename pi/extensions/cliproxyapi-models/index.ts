@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { discoverModels, type DiscoveryResult } from "./discovery.ts";
+import { scrubSystemPrompt } from "./prompt-scrub.ts";
 
 export const PROVIDER_ID = "cliproxyapi";
 export const PROVIDER_NAME = "CLIProxyAPI";
@@ -95,6 +96,13 @@ export default async function cliproxyapiModels(pi: ExtensionAPI): Promise<void>
 		} catch (error) {
 			reportStartupFailure(describeError(error));
 		}
+	});
+
+	// Antigravity blocks prompts that name Pi as the harness (see prompt-scrub.ts).
+	pi.on("before_agent_start", async (event, ctx) => {
+		if (ctx.model?.provider !== PROVIDER_ID) return;
+		const systemPrompt = scrubSystemPrompt(event.systemPrompt);
+		return systemPrompt === event.systemPrompt ? undefined : { systemPrompt };
 	});
 
 	pi.registerCommand("cliproxyapi-models", {
