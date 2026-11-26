@@ -334,5 +334,8 @@
     { "package": "./plugins/opencode-secrets", "options": { "enabled": true } },
     // FFF file/content search as native tools (ffgrep, fffind); run `bun install` in the plugin dir first.
     { "package": "./plugins/opencode-fff" },
+    // CLIProxyAPI model autodiscovery (limits from its extended catalog, pi-parity); run `bun install` in the plugin dir first.
+    // Key comes from $CLI_PROXY_API_KEY in the server's environment — never in this file.
+    { "package": "./plugins/opencode-cliproxy", "options": {} },
   ],
 }

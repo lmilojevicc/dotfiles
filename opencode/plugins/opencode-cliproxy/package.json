@@ -1,0 +1,16 @@
+{
+  "name": "opencode-cliproxy",
+  "private": true,
+  "description": "OpenCode plugin: CLIProxyAPI model autodiscovery with models.dev context/cost enrichment",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "bun test tests/"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.1"
+  }
+}
