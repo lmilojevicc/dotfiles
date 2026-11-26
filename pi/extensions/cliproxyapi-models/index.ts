@@ -78,6 +78,25 @@ export default async function cliproxyapiModels(pi: ExtensionAPI): Promise<void>
 		},
 	});
 
+	// The startup fetch above sees only $CLI_PROXY_API_KEY. A key stored in auth.json reaches
+	// `refreshModels` as `context.credential`, but Pi runs that refresh on its own only in the
+	// TUI; in RPC (bb), JSON and print mode nothing would ever list the models. Ask the registry
+	// to refresh this provider once a session exists, so Pi resolves the stored key itself.
+	pi.on("session_start", async (_event, ctx) => {
+		if (ctx.mode === "tui" || lastResult.models.length > 0) return;
+		try {
+			const { errors } = await ctx.modelRegistry.refresh({
+				providers: [PROVIDER_ID],
+				allowNetwork: true,
+				force: true,
+			});
+			const error = errors.get(PROVIDER_ID);
+			if (error) reportStartupFailure(describeError(error));
+		} catch (error) {
+			reportStartupFailure(describeError(error));
+		}
+	});
+
 	pi.registerCommand("cliproxyapi-models", {
 		description: "Show CLIProxyAPI model discovery status",
 		handler: async (_args, ctx) => {
