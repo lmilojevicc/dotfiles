@@ -37,6 +37,8 @@
 
 ## Tools
 
+Installed CLI tools: `jq`, `yq`, `ast-grep`, `ripgrep-all`, `duckdb`, `anydoc` (docs to Markdown), `wt` (worktree management), `git-filter-repo`.
+
 - Run independent read-only steps in parallel; no decorative banner output. If an action is denied, change approach rather than retrying it unchanged.
 - Run scanners, linters, or profilers ad hoc instead of installing them (unless user requests them or repo already has some): the repo's pinned version first, else an ephemeral runner (`npx`, `uvx`, `go run <pkg>@<version>`, `mise x`, `nix shell`).
 - If the repo pins no linter or formatter, run one read-only to find issues; do not let it rewrite files.
