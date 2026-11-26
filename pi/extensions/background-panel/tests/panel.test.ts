@@ -165,6 +165,24 @@ describe("background panel", () => {
 		);
 	});
 
+	it("draws a job's detail dim before its status, even when the title is long", () => {
+		const registry = new BackgroundJobsRegistry();
+		publish(registry, "agents", agentTab, [
+			{
+				id: "1",
+				title: `reviewer: ${"review the whole diff ".repeat(10)}`,
+				status: "running",
+				detail: "gemini-4-hydrogen",
+				startedAt: 42_000 - 12_000,
+			},
+		]);
+		const { raw } = open(registry, { showInactive: false }, { theme: ansiTag });
+		const row = raw()[3];
+		assert.ok(row.includes("\x1b[2mgemini-4-hydrogen\x1b[39m"), "detail in dim");
+		assert.ok(row.indexOf("gemini-4-hydrogen") < row.indexOf("running"), "detail before status");
+		assert.ok(row.includes("…"), "the title is truncated, not the detail");
+	});
+
 	it("colors the state glyphs and status words with the theme's status tokens", () => {
 		const registry = new BackgroundJobsRegistry();
 		publish(registry, "bash", shellTab, [

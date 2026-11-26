@@ -109,7 +109,13 @@ describe("pi-subagents bridge", () => {
 	it("publishes protocol-valid snapshots with the workflow tree from the status RPC", async () => {
 		const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 		writeRun(runsDir, "run-1", {
-			steps: [{ agent: "researcher", sessionName: "researcher: web exploration about cats" }],
+			steps: [
+				{
+					agent: "researcher",
+					sessionName: "researcher: web exploration about cats",
+					model: "antigravity/gemini-4-hydrogen",
+				},
+			],
 		});
 		writeRun(runsDir, "run-2", {
 			steps: [
@@ -119,8 +125,15 @@ describe("pi-subagents bridge", () => {
 					status: "completed",
 					startedAt: 10,
 					endedAt: 41_010,
+					model: "openai/gpt-5-mini",
 				},
-				{ agent: "worker", sessionName: "worker: fix it", status: "running", startedAt: 42_000 },
+				{
+					agent: "worker",
+					sessionName: "worker: fix it",
+					status: "running",
+					startedAt: 42_000,
+					resolvedModel: { provider: "anthropic", model: "claude-opus-5-5" },
+				},
 			],
 		});
 		const events = bus();
@@ -151,6 +164,11 @@ describe("pi-subagents bridge", () => {
 				],
 			);
 			assert.equal(snapshot.jobs[1].badge, "Running · 1/2");
+			assert.deepEqual(
+				snapshot.jobs.map((job) => job.detail),
+				["gemini-4-hydrogen", undefined, "gpt-5-mini", "claude-opus-5-5"],
+				"each step's model without its provider; a mixed parent shows none",
+			);
 			assert.deepEqual(snapshot.jobs[2].actions, { stop: "stop", output: true });
 			await bridge.poll();
 			assert.equal(events.snapshots.length, 1);

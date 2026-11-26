@@ -71,6 +71,10 @@ interface StatusStep {
 	recentOutput?: string[];
 	/** The child's Pi session, written as it runs. */
 	sessionFile?: string;
+	/** The model the step runs, as `provider/model`. */
+	model?: string;
+	/** The model pi-subagents resolved for the step, when `model` is missing. */
+	resolvedModel?: { provider?: string; model?: string };
 }
 
 /** A run's `status.json`, the fields the bridge reads. */
@@ -141,6 +145,30 @@ function headerTitle(run: SnapshotNode, status: RunStatusFile): string {
 		(value): value is string => typeof value === "string" && value.trim().length > 0,
 	);
 	return `Workflow: ${name ?? run.label}`;
+}
+
+/** The model a step runs, without its provider (`antigravity/gemini-4` → `gemini-4`). */
+export function stepModel(step: StatusStep | undefined): string | undefined {
+	const raw =
+		typeof step?.model === "string" && step.model.trim()
+			? step.model.trim()
+			: typeof step?.resolvedModel?.model === "string" && step.resolvedModel.model.trim()
+				? step.resolvedModel.model.trim()
+				: undefined;
+	if (raw === undefined) return undefined;
+	return boundedText(raw.slice(raw.lastIndexOf("/") + 1) || raw);
+}
+
+/** A multi-step run's model: the one every step shares, or none (each step row shows its own). */
+function sharedModel(steps: readonly StatusStep[]): string | undefined {
+	const models = new Set(steps.map(stepModel));
+	const [only] = models;
+	return models.size === 1 ? only : undefined;
+}
+
+/** The `detail` field for a job, omitted when no model is known. */
+function modelDetail(model: string | undefined): { detail?: string } {
+	return model !== undefined ? { detail: model } : {};
 }
 
 /** A running parent's badge, such as `Running · 1/3`: how many steps have finished. */
@@ -330,6 +358,7 @@ export class PiSubagentsBridge {
 				),
 				status,
 				...(badge !== undefined ? { badge } : {}),
+				...modelDetail(stepModel(step)),
 				startedAt: step.startedAt ?? run.startedAt,
 				...(step.endedAt !== undefined ? { endedAt: step.endedAt } : {}),
 				actions: ACTIONS,
@@ -365,6 +394,7 @@ export class PiSubagentsBridge {
 					title: boundedText(step?.sessionName ?? run.label),
 					status,
 					...(badge !== undefined ? { badge } : {}),
+					...modelDetail(stepModel(step)),
 					startedAt: run.startedAt,
 					...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
 					actions: ACTIONS,
@@ -379,6 +409,7 @@ export class PiSubagentsBridge {
 				title: boundedText(headerTitle(run, runStatusFile)),
 				status,
 				...(badge !== undefined ? { badge: boundedText(badge) } : {}),
+				...modelDetail(sharedModel(runSteps)),
 				startedAt: run.startedAt,
 				...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
 				actions: ACTIONS,
@@ -402,6 +433,11 @@ export class PiSubagentsBridge {
 					title: boundedText(childStatus.steps[0]?.sessionName ?? child.label),
 					status: childJobStatus,
 					...(childBadge !== undefined ? { badge: childBadge } : {}),
+					...modelDetail(
+						childStatus.steps.length > 1
+							? sharedModel(childStatus.steps)
+							: stepModel(childStatus.steps[0]),
+					),
 					startedAt: child.startedAt,
 					...(child.endedAt !== undefined ? { endedAt: child.endedAt } : {}),
 					actions: ACTIONS,
@@ -470,7 +506,8 @@ export class PiSubagentsBridge {
 				.map((step, i) => {
 					const { status, badge } = jobStatus(step.status ?? run.state);
 					const duration = stepDuration(step);
-					return `- **${step.agent ?? "agent"}**: ${step.sessionName ?? step.label ?? `step ${i + 1}`} · ${statusText(status, badge)}${duration !== undefined ? ` · ${formatSeconds(duration)}` : ""}`;
+					const model = typeof step.model === "string" && step.model ? ` · \`${step.model}\`` : "";
+					return `- **${step.agent ?? "agent"}**: ${step.sessionName ?? step.label ?? `step ${i + 1}`}${model} · ${statusText(status, badge)}${duration !== undefined ? ` · ${formatSeconds(duration)}` : ""}`;
 				})
 				.join("\n");
 			return {

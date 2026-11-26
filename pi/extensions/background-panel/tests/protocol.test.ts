@@ -30,6 +30,7 @@ describe("background-jobs message validation", () => {
 					startedAt: 123,
 					endedAt: 456,
 					badge: "Running · 1/2",
+					detail: "gpt-5",
 					order: 0,
 					actions: { stop: "kill", open: "attach", output: true },
 				},
@@ -47,6 +48,7 @@ describe("background-jobs message validation", () => {
 					startedAt: 123,
 					endedAt: 456,
 					badge: "Running · 1/2",
+					detail: "gpt-5",
 					order: 0,
 					actions: { stop: "kill", open: "attach", output: true },
 				},
@@ -128,6 +130,11 @@ describe("background-jobs message validation", () => {
 			"a job with an oversized badge",
 			[{ ...job, badge: "b".repeat(MAX_BACKGROUND_JOBS_TEXT_CODE_UNITS + 1) }],
 		],
+		[
+			"a job with an oversized detail",
+			[{ ...job, detail: "d".repeat(MAX_BACKGROUND_JOBS_TEXT_CODE_UNITS + 1) }],
+		],
+		["a job with a non-string detail", [{ ...job, detail: 5 }]],
 		[
 			"a job with an oversized parentId",
 			[{ ...job, parentId: "p".repeat(MAX_BACKGROUND_JOBS_ID_CODE_UNITS + 1) }],

@@ -319,7 +319,13 @@ export class Panel {
 		}
 		for (const job of jobs.slice(start, start + ROWS)) {
 			const active = job === selected;
-			const status = this.statusRight(job, tab, now);
+			// A provider's detail (such as a subagent's model) sits dim before the status, capped so
+			// the title keeps most of the row.
+			const detail =
+				job.detail === undefined
+					? ""
+					: `${theme.fg("dim", truncateToWidth(job.detail, Math.max(8, Math.floor(inner / 3)), "…"))}  `;
+			const status = `${detail}${this.statusRight(job, tab, now)}`;
 			const title = job.title.split("\n", 1)[0];
 			// A child row is drawn under its parent with a muted tree prefix, then its own glyph.
 			const prefix = job.depth === 1 ? theme.fg("muted", `${job.last ? "└─" : "├─"} `) : "";

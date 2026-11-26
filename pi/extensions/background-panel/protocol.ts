@@ -23,7 +23,7 @@ export const BACKGROUND_JOBS_ACTION_REPLY_EVENT = "background-jobs:v1:action-rep
 /**
  * Bounds. Every field is validated; a message that breaks one is ignored whole, so a provider for
  * another version cannot break the panel. Ids (`source`, `tab.id`, job `id`, `parentId`) are up to
- * 64 UTF-16 code units; titles and other labels (tab label, noun, badge, action labels, output
+ * 64 UTF-16 code units; titles and other labels (tab label, noun, badge, detail, action labels, output
  * heading, reply error) up to 512; output text up to 256 KiB (262144); at most 200 jobs per source,
  * 32 sources, and 2 noun forms of up to 64 code units each.
  */
@@ -58,6 +58,8 @@ export type BackgroundJob = {
 	endedAt?: number;
 	/** Short text on the right of the row instead of the status, such as `Running · 1/3`. */
 	badge?: string;
+	/** Short secondary text drawn dim on the right of the row, before the status, such as the model a subagent runs. */
+	detail?: string;
 	/** Id of another job from the same source: this job is listed under its parent instead of the top level. */
 	parentId?: string;
 	/** Position among siblings; children follow their parent sorted by this, then by `startedAt`. */
@@ -229,6 +231,8 @@ function job(value: unknown): BackgroundJob | undefined {
 		if (endedAt !== undefined && epochMs(endedAt) === undefined) return undefined;
 		const badge = eventField(record, "badge");
 		if (badge !== undefined && !boundedText(badge)) return undefined;
+		const detail = eventField(record, "detail");
+		if (detail !== undefined && !boundedText(detail)) return undefined;
 		const parentId = eventField(record, "parentId");
 		if (parentId !== undefined && !boundedId(parentId)) return undefined;
 		const order = eventField(record, "order");
@@ -240,6 +244,7 @@ function job(value: unknown): BackgroundJob | undefined {
 			...(startedAt !== undefined ? { startedAt: startedAt as number } : {}),
 			...(endedAt !== undefined ? { endedAt: endedAt as number } : {}),
 			...(badge !== undefined ? { badge: badge as string } : {}),
+			...(detail !== undefined ? { detail: detail as string } : {}),
 			...(parentId !== undefined ? { parentId: parentId as string } : {}),
 			...(order !== undefined ? { order: order as number } : {}),
 			...(parsedActions !== undefined ? { actions: parsedActions } : {}),

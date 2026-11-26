@@ -178,7 +178,7 @@ export class OutputView {
 			.filter(Boolean);
 		const title = truncateToWidth(first, Math.max(1, inner - visibleWidth(right) - 1), "...");
 		const header = `${theme.fg("accent", title)}${" ".repeat(Math.max(1, inner - visibleWidth(title) - visibleWidth(right)))}${right}`;
-		const info = dim([this.title, ...rest].join(" • "));
+		const info = dim([this.title, ...(job.detail ? [job.detail] : []), ...rest].join(" • "));
 		const top = [rule("╭", "╮"), row(header), row(info), rule("├", "┤")];
 
 		const bodyRows = Math.max(1, height - top.length - 3);
