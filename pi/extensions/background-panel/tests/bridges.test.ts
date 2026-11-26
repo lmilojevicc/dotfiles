@@ -177,6 +177,44 @@ describe("pi-subagents bridge", () => {
 		}
 	});
 
+	it("reads a workflow step's model from its own child run when the parent's step has none", async () => {
+		const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
+		writeRun(runsDir, "wf", {
+			mode: "workflow",
+			steps: [
+				{ agent: "delegate", sessionName: "delegate: list dirs", runId: "child-a" },
+				{ agent: "delegate", sessionName: "delegate: check repos", runId: "child-b" },
+			],
+		});
+		for (const id of ["child-a", "child-b"])
+			writeRun(runsDir, id, {
+				mode: "single",
+				parentWorkflowRunId: "wf",
+				steps: [{ agent: "delegate", model: "antigravity/gemini-4-hydrogen", runId: id }],
+			});
+		const events = bus();
+		fakeSubagents(events, () => [
+			{ id: "wf", label: "workflow", state: "running", startedAt: 1 },
+			{ id: "child-a", label: "delegate", state: "running", startedAt: 2 },
+			{ id: "child-b", label: "delegate", state: "running", startedAt: 3 },
+		]);
+		const bridge = subagentBridge(events, runsDir);
+		bridge.setActive(true);
+		await settle();
+		try {
+			assert.deepEqual(
+				events.snapshots[0].jobs.map((job) => [job.id, job.detail]),
+				[
+					["wf", "gemini-4-hydrogen"],
+					["wf#0", "gemini-4-hydrogen"],
+					["wf#1", "gemini-4-hydrogen"],
+				],
+			);
+		} finally {
+			bridge.setActive(false);
+		}
+	});
+
 	it("labels chains, parallels and workflows, and folds a nested run under its parent", async () => {
 		const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
 		writeRun(runsDir, "chain-1", {
