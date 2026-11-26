@@ -159,13 +159,6 @@ export function stepModel(step: StatusStep | undefined): string | undefined {
 	return boundedText(raw.slice(raw.lastIndexOf("/") + 1) || raw);
 }
 
-/** Several steps' model: the one they all share, or none (each step row shows its own). */
-function sharedModel(models: ReadonlyArray<string | undefined>): string | undefined {
-	const unique = new Set(models);
-	const [only] = unique;
-	return unique.size === 1 ? only : undefined;
-}
-
 /** The `detail` field for a job, omitted when no model is known. */
 function modelDetail(model: string | undefined): { detail?: string } {
 	return model !== undefined ? { detail: model } : {};
@@ -330,15 +323,14 @@ export class PiSubagentsBridge {
 
 	/**
 	 * A step's model. A workflow step that runs as its own child run carries no model in the parent's
-	 * `status.json`; the child run's own file (by the step's `runId`) has it.
+	 * `status.json`; the child run's own file (by the step's `runId`) has it. A child run with several
+	 * steps is a nested workflow, not an agent, so it has no single model.
 	 */
 	private modelOf(step: StatusStep | undefined): string | undefined {
 		const own = stepModel(step);
 		if (own !== undefined || !step?.runId) return own;
 		const childSteps = this.runStatus(step.runId).steps;
-		return childSteps.length === 1
-			? stepModel(childSteps[0])
-			: sharedModel(childSteps.map(stepModel));
+		return childSteps.length === 1 ? stepModel(childSteps[0]) : undefined;
 	}
 
 	private steps(runId: string): StatusStep[] {
@@ -422,7 +414,6 @@ export class PiSubagentsBridge {
 				title: boundedText(headerTitle(run, runStatusFile)),
 				status,
 				...(badge !== undefined ? { badge: boundedText(badge) } : {}),
-				...modelDetail(sharedModel(runSteps.map((step) => this.modelOf(step)))),
 				startedAt: run.startedAt,
 				...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
 				actions: ACTIONS,
@@ -446,11 +437,10 @@ export class PiSubagentsBridge {
 					title: boundedText(childStatus.steps[0]?.sessionName ?? child.label),
 					status: childJobStatus,
 					...(childBadge !== undefined ? { badge: childBadge } : {}),
-					...modelDetail(
-						childStatus.steps.length > 1
-							? sharedModel(childStatus.steps.map((step) => this.modelOf(step)))
-							: this.modelOf(childStatus.steps[0]),
-					),
+					// A nested workflow's header has no model; its step rows (or a lone agent) carry it.
+					...(childStatus.steps.length === 1
+						? modelDetail(this.modelOf(childStatus.steps[0]))
+						: {}),
 					startedAt: child.startedAt,
 					...(child.endedAt !== undefined ? { endedAt: child.endedAt } : {}),
 					actions: ACTIONS,

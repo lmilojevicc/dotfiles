@@ -167,7 +167,7 @@ describe("pi-subagents bridge", () => {
 			assert.deepEqual(
 				snapshot.jobs.map((job) => job.detail),
 				["gemini-4-hydrogen", undefined, "gpt-5-mini", "claude-opus-5-5"],
-				"each step's model without its provider; a mixed parent shows none",
+				"each agent's model without its provider; a workflow header shows none",
 			);
 			assert.deepEqual(snapshot.jobs[2].actions, { stop: "stop", output: true });
 			await bridge.poll();
@@ -205,7 +205,7 @@ describe("pi-subagents bridge", () => {
 			assert.deepEqual(
 				events.snapshots[0].jobs.map((job) => [job.id, job.detail]),
 				[
-					["wf", "gemini-4-hydrogen"],
+					["wf", undefined],
 					["wf#0", "gemini-4-hydrogen"],
 					["wf#1", "gemini-4-hydrogen"],
 				],
