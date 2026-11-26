@@ -1,191 +1,143 @@
 /**
- * Pure helpers for opencode-cliproxy: chat-model filtering, models.dev catalog
- * matching, and limit/cost extraction. No I/O and no OpenCode imports, so tests
- * can exercise the real mapping logic without a server.
+ * Pure helpers for opencode-cliproxy: parsing the proxy's two model endpoints.
+ * No I/O and no OpenCode imports, so tests exercise the real logic without a
+ * server.
+ *
+ * Nothing here invents limits. A model is registered only when the proxy's own
+ * extended catalog (`?client_version=1`) describes it; advertised ids without
+ * a catalog entry are reported as missing instead of running with guessed
+ * limits — the same contract as the pi cliproxyapi-models extension.
  */
 
-/** Subset of the models.dev api.json entries this plugin reads. */
-export interface CatalogModel {
-	id?: string;
-	name?: string;
-	tool_call?: boolean;
-	reasoning?: boolean;
-	modalities?: { input?: string[]; output?: string[] };
-	cost?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
-	limit?: { context?: number; output?: number };
+/** The fields the plugin reads from the extended catalog. */
+export interface CatalogEntry {
+	id: string;
+	name: string;
+	contextWindow: number;
+	maxTokens: number;
+	input: ("text" | "image")[];
+	/** Reasoning efforts the proxy advertises, lowercased and deduplicated. */
+	efforts: string[];
 }
 
-/** models.dev api.json shape: provider id -> provider record with a models map. */
-export type ModelsDevAPI = Record<string, { models?: Record<string, CatalogModel> } | undefined>;
-
-export interface CatalogHit {
-	providerID: string;
-	modelID: string;
-	model: CatalogModel;
+export interface Discovery {
+	/** Extended-catalog entries keyed by model id. */
+	catalog: Map<string, CatalogEntry>;
+	/** Advertised chat ids the catalog cannot describe; reported, not registered. */
+	missing: string[];
 }
 
-/**
- * CLIProxyAPI advertises every channel it routes, including non-chat ones
- * sessions cannot use. Drop them the same way OpenCode's own Ollama discovery
- * drops non-completion models.
- */
 const NON_CHAT_RE =
 	/embed|whisper|tts|rerank|moderation|dall-e|imagen|image|sora|veo|transcribe|guard|moderator/i;
 
+/** Non-chat channels cannot back a session, whatever the catalog says. */
 export function isChatModel(id: string): boolean {
 	return id.length > 0 && !NON_CHAT_RE.test(id);
 }
 
-/**
- * Catalog cross-check for ids the regex cannot judge: when models.dev says the
- * model's output modalities are image/video/audio only, sessions cannot use it.
- * Unknown catalog entries pass so discovery never blocks on a catalog miss.
- */
-export function isChatOutput(hit: CatalogHit | undefined): boolean {
-	const output = hit?.model.modalities?.output;
-	if (!Array.isArray(output) || output.length === 0) return true;
-	return output.includes("text");
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+function positiveNumber(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /**
- * Effort/routing tokens CLIProxyAPI appends to upstream model ids. Stripped
- * one trailing token at a time before catalog lookup, so `gpt-6.1-sol-high`
- * and `kimi-k3-thinking` resolve to their base model's limits.
+ * Parse the OpenAI-shaped `GET /v1/models` list: the authoritative set of ids
+ * the proxy serves. It carries no limits (id, object, created, owned_by).
  */
-const EFFORT_TOKENS = new Set([
-	"high",
-	"medium",
-	"low",
-	"minimal",
-	"thinking",
-	"non-thinking",
-	"reasoning",
-	"search",
-]);
-
-export function baseModelID(id: string): string {
-	const parts = id.split("-");
-	while (parts.length > 1 && EFFORT_TOKENS.has(parts[parts.length - 1].toLowerCase())) {
-		parts.pop();
+export function parseAvailability(payload: unknown): string[] {
+	if (!isRecord(payload) || !Array.isArray(payload.data)) {
+		throw new Error(`CLIProxyAPI /v1/models response must contain a "data" array`);
 	}
-	return parts.join("-");
-}
-
-function normalize(id: string): string {
-	return id.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-/** Canonical providers win when several providers ship the same model id. */
-const PROVIDER_PREFERENCE = [
-	"anthropic",
-	"openai",
-	"google",
-	"google-vertex",
-	"xai",
-	"opencode",
-	"openrouter",
-];
-
-function providerRank(providerID: string): number {
-	const index = PROVIDER_PREFERENCE.indexOf(providerID);
-	return index === -1 ? PROVIDER_PREFERENCE.length : index;
-}
-
-export interface CatalogIndex {
-	byExact: Map<string, CatalogHit>;
-	byNormalized: Map<string, CatalogHit>;
+	const ids: string[] = [];
+	for (const entry of payload.data) {
+		const id = isRecord(entry) ? nonEmptyString(entry.id) : undefined;
+		if (!id) throw new Error("CLIProxyAPI /v1/models returned an entry without a usable id");
+		ids.push(id);
+	}
+	return [...new Set(ids)].sort((left, right) => left.localeCompare(right));
 }
 
 /**
- * Index the models.dev catalog by model id (exact and separator-free). When
- * several providers carry the same id, the canonical provider wins so limits
- * and costs come from the upstream source of truth.
+ * Parse the Codex-shaped catalog behind `GET /v1/models?client_version=1`, the
+ * only endpoint that publishes context window, output limit, input
+ * modalities, and reasoning levels (keyed by `slug`). Entries without a usable
+ * id or the two limits are dropped, so buildDiscovery reports their ids as
+ * missing rather than registering invented values.
  */
-export function buildCatalogIndex(api: ModelsDevAPI): CatalogIndex {
-	const byExact = new Map<string, CatalogHit>();
-	const byNormalized = new Map<string, CatalogHit>();
-	const providers = Object.entries(api ?? {})
-		.filter(([id, provider]) => provider && typeof provider === "object" && provider.models && id)
-		.map(([id]) => id)
-		.sort((a, b) => providerRank(a) - providerRank(b) || a.localeCompare(b));
+export function parseCatalog(payload: unknown): Map<string, CatalogEntry> {
+	if (!isRecord(payload) || !Array.isArray(payload.models)) {
+		throw new Error(`CLIProxyAPI catalog (?client_version=1) must contain a "models" array`);
+	}
+	const entries = new Map<string, CatalogEntry>();
+	for (const raw of payload.models) {
+		if (!isRecord(raw)) continue;
+		const id = nonEmptyString(raw.slug) ?? nonEmptyString(raw.id);
+		const contextWindow =
+			positiveNumber(raw.context_window) ?? positiveNumber(raw.max_context_window);
+		const maxTokens = positiveNumber(raw.max_tokens);
+		if (!id || !contextWindow || !maxTokens) continue;
 
-	for (const providerID of providers) {
-		for (const [modelID, model] of Object.entries(api[providerID].models ?? {})) {
-			if (!model || typeof model !== "object") continue;
-			const hit: CatalogHit = { providerID, modelID, model };
-			if (!byExact.has(modelID)) byExact.set(modelID, hit);
-			const norm = normalize(modelID);
-			if (norm && !byNormalized.has(norm)) byNormalized.set(norm, hit);
+		const display = nonEmptyString(raw.display_name);
+		const description = nonEmptyString(raw.description);
+		// The description carries the thinking variant ("Gemini 4 Hydrogen (XHigh)"),
+		// which keeps suffixed siblings distinguishable in /models.
+		const name =
+			description &&
+			display &&
+			description.startsWith(display) &&
+			description.length > display.length
+				? description
+				: (display ?? description ?? id);
+
+		const modalities = Array.isArray(raw.input_modalities)
+			? raw.input_modalities.filter((value): value is string => typeof value === "string")
+			: [];
+		const input = (["text", "image"] as const).filter((value) => modalities.includes(value));
+
+		const efforts = [
+			...new Set(
+				(Array.isArray(raw.supported_reasoning_levels)
+					? raw.supported_reasoning_levels
+					: []
+				).flatMap((value) => {
+					const effort = isRecord(value) ? nonEmptyString(value.effort) : undefined;
+					return effort ? [effort.toLowerCase()] : [];
+				}),
+			),
+		];
+
+		if (!entries.has(id)) {
+			entries.set(id, {
+				id,
+				name,
+				contextWindow,
+				maxTokens,
+				input: input.length > 0 ? input : ["text"],
+				efforts,
+			});
 		}
 	}
-	return { byExact, byNormalized };
+	return entries;
 }
 
 /**
- * Match a CLIProxyAPI model id against the catalog: exact id first, then the
- * effort-stripped base, then separator-free forms of both (so upstream
- * spellings like `gemini_3.8_flash` still resolve).
+ * Join the two sources: advertised chat ids the catalog describes become
+ * registrations; the rest are missing and must not be registered.
  */
-export function lookupCatalog(index: CatalogIndex, id: string): CatalogHit | undefined {
-	return (
-		index.byExact.get(id) ??
-		index.byExact.get(baseModelID(id)) ??
-		index.byNormalized.get(normalize(id)) ??
-		index.byNormalized.get(normalize(baseModelID(id)))
-	);
-}
-
-/** CLIProxyAPI gives no limits; take context/output from the catalog when sane. */
-export function limitsFor(
-	hit: CatalogHit | undefined,
-	fallback: { context: number; output: number },
-): { context: number; output: number } {
-	const limit = hit?.model.limit;
-	const context =
-		Number.isFinite(limit?.context) && (limit?.context ?? 0) > 0
-			? (limit?.context as number)
-			: fallback.context;
-	const output =
-		Number.isFinite(limit?.output) && (limit?.output ?? 0) > 0
-			? (limit?.output as number)
-			: fallback.output;
-	return { context, output };
-}
-
-/** models.dev costs are already USD per million tokens, like Model.Info tiers. */
-export function costFor(hit: CatalogHit | undefined): Array<{
-	input: number;
-	output: number;
-	cache: { read: number; write: number };
-}> {
-	const cost = hit?.model.cost;
-	if (!cost || typeof cost !== "object") return [];
-	const input = Number(cost.input);
-	const output = Number(cost.output);
-	if (!Number.isFinite(input) || !Number.isFinite(output)) return [];
-	return [
-		{
-			input,
-			output,
-			cache: {
-				read: Number.isFinite(Number(cost.cache_read)) ? Number(cost.cache_read) : 0,
-				write: Number.isFinite(Number(cost.cache_write)) ? Number(cost.cache_write) : 0,
-			},
-		},
-	];
-}
-
-/** Parse an OpenAI-style /v1/models body into usable model ids. */
-export function parseModelIDs(body: unknown): string[] {
-	const list = Array.isArray((body as { data?: unknown })?.data)
-		? (body as { data: unknown[] }).data
-		: Array.isArray((body as { models?: unknown })?.models)
-			? (body as { models: unknown[] }).models
-			: [];
-	const ids: string[] = [];
-	for (const entry of list) {
-		const id = typeof entry === "string" ? entry : (entry as { id?: unknown })?.id;
-		if (typeof id === "string" && id.length > 0) ids.push(id);
+export function buildDiscovery(
+	availableIds: string[],
+	catalog: Map<string, CatalogEntry>,
+): Discovery {
+	const missing: string[] = [];
+	for (const id of availableIds) {
+		if (!catalog.has(id)) missing.push(id);
 	}
-	return [...new Set(ids)];
+	return { catalog, missing };
 }

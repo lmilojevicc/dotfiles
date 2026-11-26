@@ -1,60 +1,68 @@
 # opencode-cliproxy
 
 Autodiscovered [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) models for
-OpenCode, with context/output limits, tool support and costs autoconfigured from the
-[models.dev](https://models.dev) catalog.
+OpenCode — the OpenCode counterpart of the pi `cliproxyapi-models` extension.
 
-OpenCode V2 has built-in local discovery for Ollama, LM Studio and vLLM only; this
-plugin gives CLIProxyAPI's OpenAI-compatible endpoint the same treatment via the
-`ctx.provider.transform` / `ctx.provider.reload()` plugin API.
+## Why this exists
+
+OpenCode V2 only autodiscovers Ollama, LM Studio and vLLM locally; every other
+OpenAI-compatible endpoint is documented as "list models explicitly". A hand-maintained
+models map rots whenever CLIProxyAPI channels change, and guessing limits from an
+external catalog can silently mismatch what the proxy route actually serves.
+
+This plugin registers the `cliproxyapi` provider and discovers its models, declaring
+nothing by hand. It reads both:
+
+| Source                            | Fields used                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/models`                  | authoritative set of available model IDs                                                                                                     |
+| `GET /v1/models?client_version=1` | `slug`, `display_name`, `description`, `context_window`/`max_context_window`, `max_tokens`, `input_modalities`, `supported_reasoning_levels` |
+
+A model is registered only when both sources describe it. An advertised ID without
+catalog metadata is **not** registered with guessed limits: it is logged to the server
+log (once per distinct set) as missing, so nothing silently runs with a wrong context
+window. Costs are zero — the proxy reports no pricing, and subscription-backed routes
+have none.
 
 ## Behavior
 
-- Reads `GET <baseURL>/models` at startup and every `refreshMs`; new channels show up
-  in `/models` without a restart, removed ones drop off. A failed poll keeps the last
-  inventory.
-- Filters non-chat channels (embeddings, TTS, image/video, rerank, moderation).
-- Enriches each id from models.dev: display name, `limit.context`/`limit.output`,
-  `capabilities.tools` and cost tiers. Effort suffixes (`-high`, `-thinking`, …) are
-  stripped before matching. Unknown ids keep conservative fallbacks, so discovery never
-  blocks on a catalog miss. The catalog is fetched once per `catalogTtlMs`.
-- Registers one provider (id `cliproxyapi` by default) on the
-  `@opencode/ai/providers/openai-compatible` runtime; model references are
-  `cliproxyapi/<modelID>`.
+- Chat models only: embedding/TTS/image/video-shaped IDs are filtered out.
+- `limit.context` is `context_window` (falling back to `max_context_window`);
+  `limit.output` is `max_tokens`.
+- Every advertised reasoning effort becomes a model variant (`cliproxyapi/<model>#high`
+  and friends) that sends `reasoning_effort` in the request body.
+- `capabilities.input` is the intersection of `input_modalities` with `text` and
+  `image` (text-only when absent).
+- Names use the catalog's variant description (`GPT-6.1 Sol (High)`) so thinking-level
+  siblings stay distinguishable.
+- The plugin fetches once at startup, then re-discovers every `refreshMs`;
+  `ctx.provider.reload()` publishes new models in `/models` without a restart. A failed
+  poll keeps the last inventory.
 
-## Setup
+## Configuration
 
-```sh
-bun install   # in this directory
-```
+- Base URL: `baseURL` option, else `http://127.0.0.1:8317/v1`.
+- API key: first set variable of `apiKeyEnv` (default `$CLI_PROXY_API_KEY` — the same
+  variable pi's extension and `models.json` use — then `$CLIPROXY_API_KEY`).
 
-Then in `opencode/opencode.jsonc`:
+The key is read from the OpenCode server's environment, never from tracked config.
 
 ```jsonc
+// opencode.jsonc (already registered in this repo)
 {
 	"plugins": [{ "package": "./plugins/opencode-cliproxy", "options": {} }],
 }
 ```
 
-Auth: export the CLIProxyAPI client api key as `CLIPROXY_API_KEY` in the OpenCode
-server's environment. Never put the key in `opencode.jsonc` — that file is tracked.
-
-Model references: `cliproxyapi/gpt-6.1-sol-high` → model id `gpt-6.1-sol-high` is sent
-to the proxy verbatim, so CLIProxyAPI routing aliases keep working.
-
-## Options
-
-| Option            | Default                    | Meaning                                         |
-| ----------------- | -------------------------- | ----------------------------------------------- |
-| `enabled`         | `true`                     | Set `false` to skip the plugin                  |
-| `baseURL`         | `http://127.0.0.1:8317/v1` | CLIProxyAPI OpenAI-compatible endpoint          |
-| `apiKeyEnv`       | `CLIPROXY_API_KEY`         | Env var holding the client api key              |
-| `providerID`      | `cliproxyapi`              | OpenCode provider id                            |
-| `displayName`     | `CLIProxyAPI`              | Name shown in `/models`                         |
-| `refreshMs`       | `300000`                   | Discovery poll interval; `0` disables polling   |
-| `catalogTtlMs`    | `21600000`                 | models.dev re-fetch interval                    |
-| `fallbackContext` | `200000`                   | Context tokens for ids the catalog doesn't know |
-| `fallbackOutput`  | `32000`                    | Output tokens for ids the catalog doesn't know  |
+| Option        | Default                                     | Meaning                                       |
+| ------------- | ------------------------------------------- | --------------------------------------------- |
+| `enabled`     | `true`                                      | Set `false` to skip the plugin                |
+| `baseURL`     | `http://127.0.0.1:8317/v1`                  | CLIProxyAPI OpenAI-compatible endpoint        |
+| `apiKeyEnv`   | `["CLI_PROXY_API_KEY", "CLIPROXY_API_KEY"]` | Env vars; first set one provides the api key  |
+| `providerID`  | `cliproxyapi`                               | OpenCode provider id                          |
+| `displayName` | `CLIProxyAPI`                               | Name shown in `/models`                       |
+| `refreshMs`   | `300000`                                    | Discovery poll interval; `0` disables polling |
+| `timeoutMs`   | `5000`                                      | Per-request timeout                           |
 
 ## Tests
 

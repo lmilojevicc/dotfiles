@@ -1,26 +1,26 @@
 /**
  * opencode-cliproxy — autodiscovered CLIProxyAPI models for OpenCode (v2).
  *
- * OpenCode has built-in local discovery for Ollama, LM Studio and vLLM only;
- * every other OpenAI-compatible endpoint (CLIProxyAPI included) is documented
- * as "list models explicitly". This plugin gives CLIProxyAPI the same
- * discovery the local runtimes get:
+ * Mirrors the pi cliproxyapi-models extension: availability comes from the
+ * proxy's OpenAI-shaped `GET /v1/models`; limits, display names, input
+ * modalities, and reasoning efforts come from its Codex-shaped extended
+ * catalog, `GET /v1/models?client_version=1` — the maintainer-documented
+ * endpoint for that metadata.
  *
- * - At startup it reads `GET <baseURL>/models` (OpenAI list format), which
- *   CLIProxyAPI answers with every model across all logged-in channels.
- * - Each id is enriched from the models.dev catalog (the same catalog
- *   OpenCode itself uses): display name, context/output limits, tool support
- *   and costs. Effort suffixes like `-high` / `-thinking` are stripped before
- *   the lookup; ids the catalog does not know get conservative fallbacks, so
- *   discovery never blocks on a catalog miss.
- * - The provider is registered via ctx.provider.transform with the
- *   openai-compatible runtime, and the list is refreshed every refreshMs —
- *   `ctx.provider.reload()` publishes new models in /models without a
- *   restart and drops models whose channels were removed.
+ * A model is registered only when BOTH sources describe it. An advertised id
+ * without catalog metadata is reported as missing (never registered with
+ * guessed limits), so nothing silently runs with a wrong context window.
+ * Costs are zero: the proxy reports no pricing, and subscription-backed
+ * routes have none.
  *
- * Auth: CLIProxyAPI's client api key is read from the environment variable
- * named by apiKeyEnv (default CLIPROXY_API_KEY). Never put the key in
- * opencode.jsonc — this directory is tracked in dotfiles.
+ * The provider is registered via ctx.provider.transform with the
+ * openai-compatible runtime, and the list is refreshed every refreshMs —
+ * `ctx.provider.reload()` publishes new models in /models without a restart
+ * and drops models whose channels were removed.
+ *
+ * Auth: the CLIProxyAPI client api key is read from the first set variable in
+ * apiKeyEnv (default $CLI_PROXY_API_KEY, then $CLIPROXY_API_KEY). Never put
+ * the key in opencode.jsonc — this directory is tracked in dotfiles.
  *
  * Inert unless registered in `plugins`; this repo enables it in
  * opencode/opencode.jsonc with:
@@ -29,16 +29,11 @@
 
 import { Model, Plugin } from "@opencode/plugin";
 import {
-	buildCatalogIndex,
-	costFor,
+	buildDiscovery,
 	isChatModel,
-	isChatOutput,
-	limitsFor,
-	lookupCatalog,
-	parseModelIDs,
-	type CatalogHit,
-	type CatalogIndex,
-	type ModelsDevAPI,
+	parseAvailability,
+	parseCatalog,
+	type CatalogEntry,
 } from "./lib.ts";
 
 export interface Options {
@@ -46,95 +41,88 @@ export interface Options {
 	enabled?: boolean;
 	/** CLIProxyAPI OpenAI-compatible base URL, including /v1. */
 	baseURL?: string;
-	/** Environment variable holding the CLIProxyAPI client api key. Default CLIPROXY_API_KEY. */
-	apiKeyEnv?: string;
+	/** Env var(s) holding the client api key; the first set one wins. */
+	apiKeyEnv?: string | string[];
 	/** OpenCode provider id (model references become <providerID>/<model>). */
 	providerID?: string;
 	/** Display name in /models. */
 	displayName?: string;
 	/** Discovery refresh interval in ms; 0 disables polling. Default 5 minutes. */
 	refreshMs?: number;
-	/** models.dev catalog re-fetch interval in ms. Default 6 hours. */
-	catalogTtlMs?: number;
-	/** Limits used for ids the catalog does not know. Default 200k/32k. */
-	fallbackContext?: number;
-	fallbackOutput?: number;
+	/** Per-request timeout in ms. Default 5000. */
+	timeoutMs?: number;
 }
 
 interface Resolved {
 	baseURL: string;
-	apiKeyEnv: string;
+	apiKeyEnv: string[];
 	providerID: string;
 	displayName: string;
 	refreshMs: number;
-	catalogTtlMs: number;
-	fallback: { context: number; output: number };
+	timeoutMs: number;
 }
-
-const MODELS_DEV_URL = "https://models.dev/api.json";
-const DISCOVERY_TIMEOUT_MS = 10_000;
-const CATALOG_TIMEOUT_MS = 30_000;
 
 function resolveOptions(raw: unknown): Resolved {
 	const o = (raw ?? {}) as Options;
 	return {
 		baseURL: (o.baseURL ?? "http://127.0.0.1:8317/v1").replace(/\/+$/, ""),
-		apiKeyEnv: o.apiKeyEnv ?? "CLIPROXY_API_KEY",
+		apiKeyEnv:
+			o.apiKeyEnv === undefined
+				? ["CLI_PROXY_API_KEY", "CLIPROXY_API_KEY"]
+				: Array.isArray(o.apiKeyEnv)
+					? o.apiKeyEnv
+					: [o.apiKeyEnv],
 		providerID: o.providerID ?? "cliproxyapi",
 		displayName: o.displayName ?? "CLIProxyAPI",
 		refreshMs: typeof o.refreshMs === "number" && o.refreshMs >= 0 ? o.refreshMs : 300_000,
-		catalogTtlMs:
-			typeof o.catalogTtlMs === "number" && o.catalogTtlMs >= 0 ? o.catalogTtlMs : 6 * 60 * 60_000,
-		fallback: {
-			context: o.fallbackContext ?? 200_000,
-			output: o.fallbackOutput ?? 32_000,
-		},
+		timeoutMs: typeof o.timeoutMs === "number" && o.timeoutMs > 0 ? o.timeoutMs : 5_000,
 	};
 }
 
 const warn = (message: string) => console.warn(`[opencode-cliproxy] ${message}`);
 
-/** models.dev catalog cache, shared by refreshes so polls stay cheap. */
-let catalog: { index?: CatalogIndex; fetchedAt: number } = { fetchedAt: 0 };
+async function getJson(
+	url: string,
+	headers: Record<string, string>,
+	timeoutMs: number,
+): Promise<unknown> {
+	const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+	if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+	return response.json();
+}
 
-async function loadCatalog(ttlMs: number): Promise<CatalogIndex | undefined> {
-	if (catalog.index && Date.now() - catalog.fetchedAt < ttlMs) return catalog.index;
-	try {
-		const response = await fetch(MODELS_DEV_URL, {
-			signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
-		});
-		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-		const api = (await response.json()) as ModelsDevAPI;
-		catalog = { index: buildCatalogIndex(api), fetchedAt: Date.now() };
-	} catch (error) {
-		// Keep serving the stale catalog (if any); a models.dev hiccup must not
-		// remove discovered models.
-		if (!catalog.index)
-			warn(`models.dev catalog unavailable (${String(error)}); using fallback limits`);
+/** Both endpoints in parallel; the key is resolved per refresh so env changes apply. */
+async function discover(
+	o: Resolved,
+): Promise<{ ids: string[]; catalog: Map<string, CatalogEntry> }> {
+	const apiKey = o.apiKeyEnv.map((name) => process.env[name]).find(Boolean);
+	const headers: Record<string, string> = {
+		Accept: "application/json",
+		...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+	};
+	const [availability, catalogPayload] = await Promise.all([
+		getJson(`${o.baseURL}/models`, headers, o.timeoutMs),
+		getJson(`${o.baseURL}/models?client_version=1`, headers, o.timeoutMs),
+	]);
+	return { ids: parseAvailability(availability), catalog: parseCatalog(catalogPayload) };
+}
+
+/**
+ * Model.Info from a catalog entry: authoritative limits and modalities, and
+ * one variant per advertised reasoning effort (`model#high` and friends send
+ * `reasoning_effort` in the request body).
+ */
+function toModelInfo(entry: CatalogEntry, o: Resolved) {
+	const info = Model.Info.default(o.providerID, entry.id);
+	info.name = entry.name;
+	info.limit = { context: entry.contextWindow, output: entry.maxTokens };
+	info.capabilities.input = entry.input;
+	if (entry.efforts.length > 0) {
+		info.variants = entry.efforts.map((effort) => ({
+			id: effort,
+			body: { reasoning_effort: effort },
+		}));
 	}
-	return catalog.index;
-}
-
-async function fetchModelIDs(baseURL: string, apiKeyEnv: string): Promise<string[]> {
-	const apiKey = apiKeyEnv ? process.env[apiKeyEnv] : undefined;
-	const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-	const response = await fetch(`${baseURL}/models`, {
-		headers,
-		signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-	});
-	if (!response.ok) throw new Error(`HTTP ${response.status} from ${baseURL}/models`);
-	return parseModelIDs(await response.json());
-}
-
-function toModelInfo(id: string, hit: CatalogHit | undefined, o: Resolved) {
-	// Model.Info.default: capabilities {tools, input ["text","image"], output ["text"]},
-	// limit {context 200k, output 32k}, status active, enabled true.
-	const info = Model.Info.default(o.providerID, id);
-	info.name = hit?.model.name ?? id;
-	info.limit = limitsFor(hit, o.fallback);
-	const cost = costFor(hit);
-	if (cost.length > 0) info.cost = cost;
-	if (hit?.model.tool_call === false) info.capabilities.tools = false;
 	return info;
 }
 
@@ -144,8 +132,11 @@ export default Plugin.define({
 		const o = resolveOptions(ctx.options);
 		if ((ctx.options as Options)?.enabled === false) return;
 
-		const apiKey = process.env[o.apiKeyEnv];
-		if (!apiKey) warn(`$${o.apiKeyEnv} is not set; discovery and requests go out unauthenticated`);
+		const apiKey = o.apiKeyEnv.map((name) => process.env[name]).find(Boolean);
+		if (!apiKey)
+			warn(
+				`none of $${o.apiKeyEnv.join(", $")} is set; discovery and requests go out unauthenticated`,
+			);
 
 		// Same fields Provider.Info.empty(o.providerID) yields; built explicitly to
 		// keep activation "enabled" (the provider registers even while no models
@@ -163,32 +154,40 @@ export default Plugin.define({
 		const source = { models: [] as ReturnType<typeof toModelInfo>[] };
 
 		let lastContent = "";
+		let lastMissing = "";
 		const refresh = async (): Promise<boolean> => {
-			let ids: string[];
+			let discovery;
 			try {
-				ids = await fetchModelIDs(o.baseURL, o.apiKeyEnv);
+				discovery = await discover(o);
 			} catch (error) {
 				warn(`discovery failed, keeping the last inventory (${String(error)})`);
 				return false;
 			}
-			const index = await loadCatalog(o.catalogTtlMs);
-			source.models = ids
-				.map((id) => ({ id, hit: index ? lookupCatalog(index, id) : undefined }))
-				.filter(({ id, hit }) => isChatModel(id) && isChatOutput(hit))
-				.sort((a, b) => a.id.localeCompare(b.id))
-				.map(({ id, hit }) => toModelInfo(id, hit, o));
+			const candidates = discovery.ids.filter(isChatModel);
+			const { missing } = buildDiscovery(candidates, discovery.catalog);
+			const models: ReturnType<typeof toModelInfo>[] = [];
+			for (const id of candidates) {
+				const entry = discovery.catalog.get(id);
+				if (entry) models.push(toModelInfo(entry, o));
+			}
+			source.models = models;
+			if (missing.length > 0 && missing.join("\n") !== lastMissing) {
+				warn(
+					`${missing.length} advertised model(s) without catalog metadata, not registered: ${missing.join(", ")}`,
+				);
+			}
+			lastMissing = missing.join("\n");
 			// Content key covers ids AND the catalog-fed values, so a catalog that
-			// arrives (or refreshes) later republishes even with a stable id list.
-			const content = JSON.stringify([
+			// arrives (or changes) later republishes even with a stable id list.
+			const content = JSON.stringify(
 				source.models.map((m) => [
 					m.id,
 					m.name,
 					m.limit.context,
 					m.limit.output,
-					m.cost[0]?.input,
-					m.capabilities.tools,
+					m.variants.map((v) => v.id),
 				]),
-			]);
+			);
 			const changed = lastContent !== "" && content !== lastContent;
 			lastContent = content;
 			return changed;
