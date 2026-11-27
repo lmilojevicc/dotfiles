@@ -1,7 +1,0 @@
-pyproject.toml
-serena_lint_adapter/__init__.py
-serena_lint_adapter.egg-info/PKG-INFO
-serena_lint_adapter.egg-info/SOURCES.txt
-serena_lint_adapter.egg-info/dependency_links.txt
-serena_lint_adapter.egg-info/entry_points.txt
-serena_lint_adapter.egg-info/top_level.txt

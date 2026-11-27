@@ -64,6 +64,13 @@ if ! claude plugin marketplace list 2>/dev/null | grep -q 'claude-plugins-offici
   claude plugin marketplace add anthropics/claude-plugins-official || status=1
 fi
 
+# plugins from the repo-local marketplace need it registered too
+if grep -q '@dotfiles' <(printf '%s\n' "${plugins[@]}") 2>/dev/null &&
+  ! claude plugin marketplace list 2>/dev/null | grep -q 'dotfiles'; then
+  echo "claude-plugins: adding marketplace dotfiles (repo-local)"
+  claude plugin marketplace add "$root/claude" || status=1
+fi
+
 mapfile -t installed < <(claude plugin list --json 2>/dev/null | jq -r '.[].id')
 
 has_plugin() {
@@ -92,3 +99,5 @@ enabled() {
   done
   return 1
 }
+
+exit "$status"

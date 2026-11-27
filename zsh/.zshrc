@@ -16,8 +16,6 @@ export TMUX_CONFIG_DIR="$HOME/.config/tmux"
 export STARSHIP_CONFIG="$XDG_CONFIG_HOME/starship/starship.toml"
 export POSTING_THEME_DIRECTORY="$XDG_CONFIG_HOME/posting/themes"
 # pi-lens has no agent-dir lookup; point it at the dotty-linked ~/.pi/agent file.
-export PI_LENS_CONFIG_PATH="$HOME/.pi/agent/pi-lens.json"
-export PI_LENS_HOME="$XDG_DATA_HOME/pi-lens"
 export PI_WEB_ACCESS_CACHE_ROOT="$XDG_CACHE_HOME/pi"
 
 # Must precede zinit's bun/uv snippets, which run mise shims at source time.

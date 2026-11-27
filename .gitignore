@@ -24,3 +24,4 @@ pi/web-search.json
 opencode/plugins/*/node_modules/
 .serena/
 __pycache__/
+*.egg-info/

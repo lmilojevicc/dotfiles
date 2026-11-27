@@ -77,10 +77,11 @@ and tsgo (TypeScript 7) as language-server primaries. Registered user-scope via
 (`~/.local/share/serena-lint-adapter/venv`, created by `serena-lint-bootstrap`).
 
 The former native LSP plugins (`gopls-lsp`, `rust-analyzer-lsp`, `typescript-lsp`,
-`pyright-lsp`) and the cc-lens skills-dir plugin are disabled in `enabledPlugins` and
-were uninstalled — measured on a planted-error benchmark, Serena matched their accuracy
-with less cache traffic, and one surface serves every harness. `cc-lens@skills-dir:
-false` stays explicit because skills-directory plugins load by default when linked.
+`pyright-lsp`) were uninstalled and are absent from `enabledPlugins`; cc-lens is
+explicitly disabled. Measured on a planted-error benchmark, Serena matched their
+accuracy with less cache traffic, and one surface serves every harness.
+`cc-lens@skills-dir: false` stays explicit because skills-directory plugins load by
+default when linked.
 `.githooks/claude-plugins` still installs whatever `enabledPlugins` enables (the LSP
 binary installs were removed with the plugins).
 

@@ -15,20 +15,8 @@
   },
   // Compact at 80% of the model's window (background summarizing is on by default).
   "compaction": { "buffer": "20%" },
-  "lsp": {
-    "typescript": {
-      "command": ["tsc", "--lsp", "--stdio"],
-      "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
-    },
-    "pyrefly": {
-      "command": ["pyrefly", "lsp"],
-      "initialization": { "pyrefly": { "typeCheckingMode": "strict" } },
-      "extensions": [".py", ".pyi"],
-    },
-    "pyright": {
-      "disabled": true,
-    },
-  },
+  // OpenCode v2 has no native LSP: the v1 `lsp` block is accepted but ignored
+  // (diagnostics/language servers come from the `mcp.servers.serena` entry).
   "permissions": [
     { "action": "*", "resource": "*", "effect": "allow" },
 
