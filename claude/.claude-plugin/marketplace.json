@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "dotfiles",
+  "owner": { "name": "Milo" },
+  "plugins": [
+    {
+      "name": "antigravity-search",
+      "source": "./antigravity-search",
+      "description": "google_search tool backed by Google Search grounding via the Antigravity backend, with its own standalone OAuth login"
+    }
+  ]
+}

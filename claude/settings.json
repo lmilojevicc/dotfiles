@@ -15,7 +15,8 @@
   "permissions": {
     "allow": [
       "mcp__fff__*",
-      "mcp__pi-web-access__*"
+      "mcp__pi-web-access__*",
+      "mcp__antigravity-search__google_search"
     ],
     "deny": [
       "PushNotification",
@@ -240,6 +241,8 @@
       "Edit(~/.pi/agent-bb/auth.json)",
       "Read(~/.pi/agent/antigravity-accounts.json)",
       "Edit(~/.pi/agent/antigravity-accounts.json)",
+      "Read(~/.local/state/antigravity-search/auth.json)",
+      "Edit(~/.local/state/antigravity-search/auth.json)",
       "Read(~/.pi/agent-bb/antigravity-accounts.json)",
       "Edit(~/.pi/agent-bb/antigravity-accounts.json)",
       "Read(~/.pi/agent/web-search.json)",
@@ -421,7 +424,16 @@
     "typescript-lsp@claude-plugins-official": true,
     "gopls-lsp@claude-plugins-official": true,
     "rust-analyzer-lsp@claude-plugins-official": true,
-    "pyright-lsp@claude-plugins-official": true
+    "pyright-lsp@claude-plugins-official": true,
+    "antigravity-search@dotfiles": true
+  },
+  "extraKnownMarketplaces": {
+    "dotfiles": {
+      "source": {
+        "source": "directory",
+        "path": "/home/milo/dotfiles/claude"
+      }
+    }
   },
   "feedbackSurveyRate": 0,
   "modelSettings": {

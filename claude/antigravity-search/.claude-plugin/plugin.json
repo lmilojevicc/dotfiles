@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin.json",
+  "name": "antigravity-search",
+  "displayName": "Antigravity Google Search",
+  "version": "1.0.0",
+  "description": "google_search tool backed by Google Search grounding via the Antigravity backend, with its own standalone OAuth login",
+  "author": { "name": "Milo" },
+  "license": "MIT",
+  "keywords": ["search", "google", "grounding", "mcp"],
+  "network": {
+    "hosts": ["*.googleapis.com", "vertexaisearch.cloud.google.com", "accounts.google.com"]
+  }
+}
