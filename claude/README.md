@@ -90,33 +90,3 @@ file — a local uninstall shows up as a diff here.
 `settings.json` is exempt from oxfmt (`.oxfmtrc.json` `ignorePatterns`). Claude Code
 rewrites the file itself whenever it saves a setting and expands every inline array, so
 formatting it here would leave a permanent one-line diff after the next Claude save.
-
-## Themes
-
-### `catppuccin-mocha.json`
-
-`base: "dark-ansi"` (Claude's builtin terminal-palette preset) plus pinned Catppuccin
-Mocha values:
-
-- Surfaces/accents match `pi/themes/catppuccin-mocha.json` (`userMessageBg` = mantle,
-  `text` = `#cdd6f4`, peach/blue/mauve/teal accents): user-message text goes from 3.0:1
-  (stock `ansi:blackBright` fill) to 12.1:1, selection from 1.1:1 to 4.6:1.
-- Diffs: only the same-line (word-level) tokens are overridden —
-  `diffAddedWord: ansi256(22)` (`#005f00`) and `diffRemovedWord: ansi256(88)`
-  (`#870000`), i.e. the accent green/red darkened into the page (what a ~35-40% alpha
-  tint gives), text 5.5:1 / 7.2:1. The four row tokens (`diffAdded`, `diffRemoved`,
-  `*Dimmed`) stay at the builtin `dark-ansi` references (`ansi:green` / `ansi:red`).
-- Why indices for those two, when everything else here is hex: in this session hex values
-  in these two tokens render as their 256-colour quantisation (`#2f5b3c` -> `#444444`,
-  `#6b3140` -> `#4e4e4e`, both neutral greys) even though Claude's process has
-  `COLORTERM=truecolor`/`FORCE_COLOR=3` and _does_ emit 24-bit escapes for other tokens
-  (verified: `38;2;108;112;134` promptBorder, `48;2;24;24;37` message background), and
-  herdr round-trips 24-bit backgrounds unmangled (verified with `herdr pane read`).
-  Indices sidestep whatever that path is doing.
-- Why not copy the builtin light theme: its diff reads well because of polarity — light
-  tints (`#dcffdc` / `#ffdcdc`) under dark `#333333` text. A dark theme cannot borrow that
-  without inverting the global text colour.
-- The surface/accent hex values are only exact with 24-bit output; a 256-colour process
-  quantises them (`#181825` → `#1c1c1c`, `#cdd6f4` → `#d7d7ff`), which is harmless for
-  neutral surfaces. Claude fixes that colour level at start-up from its own environment —
-  settings.json `env` only reaches tool subprocesses, so it cannot be forced from here.

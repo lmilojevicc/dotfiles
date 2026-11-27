@@ -19,3 +19,8 @@ if [[ -n "$mise_bin" ]]; then
     eval "$("$mise_bin" activate zsh --shims)"
 fi
 unset mise_bin
+
+# Neovim LSP binaries installed by Mason. Claude Code plugins (cc-lens) start
+# language servers from the PATH of the shell `claude` is launched from; Mason
+# only puts them on nvim's internal PATH.
+path=("$HOME/.local/share/nvim/mason/bin" $path)

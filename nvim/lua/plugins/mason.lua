@@ -31,7 +31,7 @@ return {
     },
     opts = {
       ensure_installed = {
-        "basedpyright",
+        "pyrefly",
         "bashls",
         "biome",
         "clangd",

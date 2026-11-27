@@ -403,7 +403,7 @@
       "Edit(~/.pi/agent-bb/secrets.yml)"
     ]
   },
-  "model": "opus",
+  "model": "haiku",
   "disableBundledSkills": true,
   "hooks": {
     "SessionStart": [
@@ -433,6 +433,7 @@
     }
   },
   "feedbackSurveyRate": 0,
+  "feedbackDrafts": "off",
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "medium",

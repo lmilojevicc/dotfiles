@@ -19,21 +19,6 @@ return {
         },
       },
     }
-    lsp["basedpyright"] = {
-      settings = {
-        basedpyright = {
-          analysis = {
-            typeCheckingMode = "basic",
-            diagnosticSeverityOverrides = {
-              reportUnknownMemberType = false,
-              reportMissingTypeStubs = false,
-              reportUnknownArgumentType = false,
-              reportUnusedImport = "none",
-            },
-          },
-        },
-      },
-    }
     lsp["yamlls"] = {
       capabilities = {
         textDocument = {
@@ -65,7 +50,15 @@ return {
         },
       },
     }
-    -- basedpyright answers hover; ruff's would duplicate it.
+    -- Pyrefly (Meta's Rust type checker) replaces basedpyright: same real
+    -- type-error coverage at strict, none of basedpyright's stock
+    -- unknown-type/unused-call-result warning noise (ruff owns lint hygiene).
+    -- Installed via mason; mason-lspconfig auto-enables it, but strict mode
+    -- comes from here. Projects with their own pyrefly.toml still win.
+    lsp["pyrefly"] = {
+      init_options = { pyrefly = { typeCheckingMode = "strict" } },
+    }
+    -- ruff answers hover for py; pyrefly's would duplicate it.
     lsp["ruff"] = {
       on_attach = function(client)
         client.server_capabilities.hoverProvider = false

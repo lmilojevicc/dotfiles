@@ -22,3 +22,5 @@ pi/web-search.json
 
 # OpenCode local plugin dependencies (`bun install` in each plugin dir).
 opencode/plugins/*/node_modules/
+.serena/
+__pycache__/

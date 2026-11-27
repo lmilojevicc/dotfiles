@@ -1,0 +1,2 @@
+[solidlsp.language_server_registration]
+serena_lint_adapter = serena_lint_adapter:register

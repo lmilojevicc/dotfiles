@@ -78,7 +78,6 @@ links = [
 	{ source = "prefix-keybinds.json", target = "~/.pi/agent/prefix-keybinds.json" },
 	{ source = "zentui-status-bridge.json", target = "~/.pi/agent/zentui-status-bridge.json" },
 	{ source = "zentui.json", target = "~/.pi/agent/zentui.json" },
-	{ source = "pi-lens.json", target = "~/.pi/agent/pi-lens.json" },
 	{ source = "subagent.json", target = "~/.pi/agent/subagent.json" },
 	{ source = "model-instructions.json", target = "~/.pi/agent/model-instructions.json" },
 	{ source = "auto-compact.json", target = "~/.pi/agent/auto-compact.json" },

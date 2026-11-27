@@ -1,7 +1,7 @@
 {
-  "lastChangelogVersion": "1.6.0",
-  "defaultProvider": "opencode-go",
-  "defaultModel": "deepseek-v4.1-flash",
+  "lastChangelogVersion": "1.6.1",
+  "defaultProvider": "cliproxyapi",
+  "defaultModel": "gemini-4-hydrogen-xhigh",
   "defaultThinkingLevel": "xhigh",
   "theme": "catppuccin-mocha",
   "packages": [
@@ -39,10 +39,10 @@
   "extensions": ["-builtin:mcp"],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
-    "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.89.1",
+    "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.90.0",
     "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "7.0.1",
     "{\"source\":\"npm:pi-interactive-shell\",\"scope\":\"user\"}": "0.18.0",
-    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "42.2.0",
+    "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "43.0.0",
     "{\"source\":\"npm:pi-freeflow\",\"scope\":\"user\"}": "1.45.0"
   },
   "defaultTools": ["+codemode", "+find", "+grep", "+tool_search"]
