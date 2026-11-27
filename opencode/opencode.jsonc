@@ -1,5 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
   "default_agent": "omni",
   // The orchestrator: its system prompt replaces OpenCode's base prompt and comes from the
   // harness-neutral agents/orchestrator.md (also plain Pi's APPEND_SYSTEM.md and bb's
@@ -9,10 +10,25 @@
       "mode": "primary",
       "description": "Default primary orchestrator. System prompt from ~/dotfiles/agents/orchestrator.md; global AGENTS.md still stacks on top.",
       "system": "{file:~/dotfiles/agents/orchestrator.md}",
+      "color": "#89b4fa",
     },
   },
   // Compact at 80% of the model's window (background summarizing is on by default).
   "compaction": { "buffer": "20%" },
+  "lsp": {
+    "typescript": {
+      "command": ["tsc", "--lsp", "--stdio"],
+      "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+    },
+    "pyrefly": {
+      "command": ["pyrefly", "lsp"],
+      "initialization": { "pyrefly": { "typeCheckingMode": "strict" } },
+      "extensions": [".py", ".pyi"],
+    },
+    "pyright": {
+      "disabled": true,
+    },
+  },
   "permissions": [
     { "action": "*", "resource": "*", "effect": "allow" },
 
@@ -132,6 +148,17 @@
     { "action": "edit", "resource": "~/.pi/agent-bb/auth.json", "effect": "deny" },
     { "action": "read", "resource": "~/.pi/agent/antigravity-accounts.json", "effect": "deny" },
     { "action": "edit", "resource": "~/.pi/agent/antigravity-accounts.json", "effect": "deny" },
+    // antigravity-search plugins (claude/ + opencode/): standalone OAuth token store
+    {
+      "action": "read",
+      "resource": "~/.local/state/antigravity-search/auth.json",
+      "effect": "deny",
+    },
+    {
+      "action": "edit",
+      "resource": "~/.local/state/antigravity-search/auth.json",
+      "effect": "deny",
+    },
     { "action": "read", "resource": "~/.pi/agent-bb/antigravity-accounts.json", "effect": "deny" },
     { "action": "edit", "resource": "~/.pi/agent-bb/antigravity-accounts.json", "effect": "deny" },
     { "action": "read", "resource": "~/.pi/secrets.yml", "effect": "deny" },
@@ -337,5 +364,9 @@
     // CLIProxyAPI model autodiscovery (limits from its extended catalog, pi-parity); run `bun install` in the plugin dir first.
     // Key comes from $CLI_PROXY_API_KEY in the server's environment — never in this file.
     { "package": "./plugins/opencode-cliproxy", "options": {} },
+    // Google Search grounding via the Antigravity backend; shares the engine and
+    // credentials with claude/antigravity-search (login once, works in both):
+    //   node ~/dotfiles/claude/antigravity-search/scripts/login.mjs
+    { "package": "./plugins/opencode-antigravity-search", "options": {} },
   ],
 }

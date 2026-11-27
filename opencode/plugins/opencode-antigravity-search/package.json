@@ -1,0 +1,16 @@
+{
+  "name": "opencode-antigravity-search",
+  "private": true,
+  "description": "OpenCode plugin: Google Search grounding via the Antigravity backend (shared engine and credentials with the Claude Code antigravity-search plugin)",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "bun test tests/"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5"
+  }
+}
