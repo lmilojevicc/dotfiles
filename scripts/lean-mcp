@@ -135,7 +135,9 @@ function shapeResult(toolName, result, cfg) {
 	return { ...result, content };
 }
 
-function makeUpstream(name, spec) {
+function makeUpstream(name, spec, profileTools, profileResults) {
+	// shaping config lives per upstream in composite profiles, at profile level
+	// in single-upstream profiles; accept both.
 	const envFile = spec.envFile ? JSON.parse(readFileSync(resolve(profileDir, spec.envFile), "utf8")) : null;
 	const child = spawn(spec.command, spec.args ?? [], {
 		cwd: spec.cwd ? resolve(profileDir, spec.cwd) : process.cwd(),
@@ -143,7 +145,7 @@ function makeUpstream(name, spec) {
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	child.stderr.on("data", (d) => process.stderr.write(`[${name}] ` + d.toString()));
-	const cfg = { tools: spec.tools ?? {}, results: spec.results ?? {} };
+	const cfg = { tools: spec.tools ?? profileTools ?? {}, results: spec.results ?? profileResults ?? {} };
 	const upstream = {
 		name, child, cfg,
 		nextId: 1,
@@ -162,7 +164,7 @@ function makeUpstream(name, spec) {
 const composite = !!profile.upstreams;
 const upstreams = composite
 	? Object.entries(profile.upstreams).map(([name, spec]) => makeUpstream(name, spec))
-	: [makeUpstream("upstream", profile.upstream ?? {})];
+	: [makeUpstream("upstream", profile.upstream ?? {}, profile.tools, profile.results)];
 const byName = Object.fromEntries(upstreams.map((u) => [u.name, u]));
 const defaultUpstream = upstreams[0];
 
