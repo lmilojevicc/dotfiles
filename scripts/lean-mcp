@@ -1,0 +1,307 @@
+#!/usr/bin/env node
+// lean-mcp — a stdio MCP proxy that trims token cost without touching findings,
+// and can aggregate several upstream MCP servers into one.
+//
+// Usage: lean-mcp <profile.json>
+//
+// Single-upstream profile:
+// {
+//   "upstream": { "command", "args", "env", "envFile", "cwd" },
+//   "tools": { "compactDescriptions": 200, "dropTools": [...], "dropParams": { tool: [params] } },
+//   "results": { "<tool>": { "pick": [...], "stripLines": [...] } }
+// }
+//
+// Composite profile (aggregates several upstreams under one server):
+// {
+//   "serverInfo": { "name": "codeintel" },
+//   "upstreams": {
+//     "serena":  { "command", "args", "env", "cwd", "tools": {...}, "results": {...} },
+//     "pi-lens": { ... }
+//   }
+// }
+//
+// Tool names must be unique across upstreams (pi-lens's pilens_* prefix and
+// serena's bare names don't collide). tools/list is merged; tools/call is
+// routed to the owning upstream via a registry built from tools/list.
+// Every request gets a fresh upstream id (upstream servers may key pending
+// responses by id); responses are translated back. Upstream-initiated
+// requests get fresh downstream ids and are routed back on response.
+
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+
+const profilePath = resolve(process.argv[2] ?? "");
+const profileDir = dirname(profilePath);
+const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+
+const compact = (text, max) => {
+	if (max === 0) return undefined;
+	const first = firstSentence(text);
+	return first.length > max ? first.slice(0, max - 1).trimEnd() + "…" : first;
+};
+
+// First sentence only. A period followed by whitespace + a capital letter ends
+// a sentence; abbreviations like "e.g. user" or "e.g. 'quoted'" (quote or
+// lowercase next) do not.
+function firstSentence(text) {
+	const m = /\n|\.(?=\s+[A-Z])/.exec(text ?? "");
+	const at = m ? m.index + (m[0] === "\n" ? 0 : 1) : (text ?? "").length;
+	return (text ?? "").slice(0, at).trimEnd();
+}
+
+function shapeSchema(schema, max) {
+	if (!schema || typeof schema !== "object") return schema;
+	const out = Array.isArray(schema) ? schema.map((v) => shapeSchema(v, max)) : { ...schema };
+	for (const [k, v] of Object.entries(out)) {
+		if (k === "description" && typeof v === "string") {
+			const c = compact(v, max);
+			if (c === undefined) delete out[k];
+			else out[k] = c;
+		} else if (v && typeof v === "object") {
+			out[k] = shapeSchema(v, max);
+		}
+	}
+	return out;
+}
+
+function shapeTool(tool, cfg) {
+	const max = cfg.tools?.compactDescriptions ?? 0;
+	const dropParams = cfg.tools?.dropParams ?? {};
+	const out = { ...tool };
+	if (typeof out.description === "string") {
+		const c = compact(out.description, max);
+		if (c === undefined) delete out.description;
+		else out.description = c;
+	}
+	if (out.inputSchema) {
+		const schema = shapeSchema(out.inputSchema, max);
+		const drop = dropParams[tool.name];
+		if (drop?.length && schema.properties) {
+			const props = { ...schema.properties };
+			for (const p of drop) delete props[p];
+			schema.properties = props;
+			if (schema.required) schema.required = schema.required.filter((r) => !drop.includes(r));
+		}
+		out.inputSchema = schema;
+	}
+	return out;
+}
+
+// Return [firstCompleteJsonObject, endIndex] or throw.
+function rawDecodeObject(text) {
+	let depth = 0, inStr = false, esc = false;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i];
+		if (inStr) {
+			if (esc) esc = false;
+			else if (ch === "\\") esc = true;
+			else if (ch === '"') inStr = false;
+			continue;
+		}
+		if (ch === '"') inStr = true;
+		else if (ch === "{") depth++;
+		else if (ch === "}") {
+			depth--;
+			if (depth === 0) return [JSON.parse(text.slice(0, i + 1)), i + 1];
+		}
+	}
+	throw new Error("no complete JSON object");
+}
+
+function shapeResult(toolName, result, cfg) {
+	const rule = cfg.results?.[toolName];
+	if (!rule) return result;
+	const content = (result.content ?? []).map((c) => {
+		if (c.type !== "text" || typeof c.text !== "string") return c;
+		let text = c.text;
+		if (rule.pick) {
+			const i = text.indexOf("{");
+			if (i >= 0) {
+				try {
+					const [body, end] = rawDecodeObject(text.slice(i));
+					const picked = {};
+					for (const k of rule.pick) if (k in body) picked[k] = body[k];
+					text = text.slice(0, i) + JSON.stringify(picked, null, 1) + text.slice(i + end);
+				} catch { /* leave unparseable payloads untouched */ }
+			}
+		}
+		for (const re of rule.stripLines ?? []) {
+			text = text.split("\n").filter((l) => !new RegExp(re).test(l)).join("\n");
+		}
+		return { ...c, text };
+	});
+	return { ...result, content };
+}
+
+function makeUpstream(name, spec) {
+	const envFile = spec.envFile ? JSON.parse(readFileSync(resolve(profileDir, spec.envFile), "utf8")) : null;
+	const child = spawn(spec.command, spec.args ?? [], {
+		cwd: spec.cwd ? resolve(profileDir, spec.cwd) : process.cwd(),
+		env: { ...process.env, ...(spec.env ?? {}), ...(envFile ?? {}) },
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	child.stderr.on("data", (d) => process.stderr.write(`[${name}] ` + d.toString()));
+	const cfg = { tools: spec.tools ?? {}, results: spec.results ?? {} };
+	const upstream = {
+		name, child, cfg,
+		nextId: 1,
+		inFlight: new Map(), // upstream id -> { clientId, method, toolName }
+		serverReq: new Map(), // downstream id -> upstream id (upstream-initiated request)
+		tools: [], // tool names from last tools/list
+	};
+	child.on("exit", (code) => {
+		process.stderr.write(`[lean-mcp] upstream "${name}" exited (code ${code})\n`);
+		process.exit(code ?? 1);
+	});
+	upstream.send = (msg) => child.stdin.write(JSON.stringify(msg) + "\n");
+	return upstream;
+}
+
+const composite = !!profile.upstreams;
+const upstreams = composite
+	? Object.entries(profile.upstreams).map(([name, spec]) => makeUpstream(name, spec))
+	: [makeUpstream("upstream", profile.upstream ?? {})];
+const byName = Object.fromEntries(upstreams.map((u) => [u.name, u]));
+const defaultUpstream = upstreams[0];
+
+const dropToolsFor = (up) => new Set(up.cfg.tools?.dropTools ?? []);
+const registry = new Map(); // tool name -> upstream name
+function rememberToolsAll() {
+	registry.clear();
+	for (const up of upstreams) for (const n of up.tools) registry.set(n, up.name);
+}
+function ownerOf(toolName) {
+	if (registry.has(toolName)) return byName[registry.get(toolName)];
+	return toolName.startsWith("pilens_") ? byName["pi-lens"] ?? defaultUpstream : defaultUpstream;
+}
+
+const writeDown = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+
+// routing state
+const inFlightDown = new Map(); // downstream (client) request id -> { kind, ... }
+let listAggregation = null; // { clientId, pending: Set<upstream name>, tools: [] }
+const upstreamReqDown = new Map(); // downstream id -> { up, upstreamId } (upstream-initiated)
+
+createInterface({ input: process.stdin }).on("line", (line) => {
+	if (!line.trim()) return;
+	let msg;
+	try { msg = JSON.parse(line); } catch { return; }
+
+	// response from the client to an upstream-initiated request
+	if (msg.id != null && !msg.method) {
+		const entry = upstreamReqDown.get(msg.id);
+		if (entry) {
+			upstreamReqDown.delete(msg.id);
+			entry.up.send({ ...msg, id: entry.upstreamId });
+		}
+		// else: response to something this proxy originated — nothing to do
+		return;
+	}
+
+	if (msg.method === "initialize") {
+		writeDown({
+			jsonrpc: "2.0", id: msg.id,
+			result: { protocolVersion: msg.params?.protocolVersion ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: profile.serverInfo ?? { name: "lean-mcp", version: "0.1.0" } },
+		});
+		for (const up of upstreams) {
+			const id = up.nextId++;
+			up.inFlight.set(id, { clientId: null, method: "__init" });
+			up.send({ jsonrpc: "2.0", id, method: "initialize", params: msg.params ?? {} });
+		}
+		return;
+	}
+
+	if (msg.method === "notifications/initialized") {
+		for (const up of upstreams) up.send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
+		for (const up of upstreams) { // proactively build the tool registry
+			const id = up.nextId++;
+			up.inFlight.set(id, { clientId: null, method: "tools/list", listOnly: true });
+			up.send({ jsonrpc: "2.0", id, method: "tools/list", params: {} });
+		}
+		return;
+	}
+
+	if (msg.id != null && msg.method === "tools/list") {
+		listAggregation = { clientId: msg.id, pending: new Set(upstreams.map((u) => u.name)), tools: [] };
+		for (const up of upstreams) {
+			const id = up.nextId++;
+			up.inFlight.set(id, { clientId: msg.id, method: "tools/list" });
+			up.send({ jsonrpc: "2.0", id, method: "tools/list", params: msg.params ?? {} });
+		}
+		return;
+	}
+
+	if (msg.id != null && msg.method === "tools/call") {
+		const toolName = msg.params?.name ?? "";
+		const up = ownerOf(toolName);
+		const id = up.nextId++;
+		up.inFlight.set(id, { clientId: msg.id, method: "tools/call", toolName });
+		up.send({ ...msg, id });
+		return;
+	}
+
+	if (msg.id != null && msg.method) {
+		// other client request: route to the first upstream
+		const up = defaultUpstream;
+		const id = up.nextId++;
+		up.inFlight.set(id, { clientId: msg.id, method: msg.method });
+		up.send({ ...msg, id });
+		return;
+	}
+
+	// notification from client: broadcast
+	for (const up of upstreams) up.send(msg);
+});
+
+function handleUpstreamLine(up, line) {
+	if (!line.trim()) return;
+	let msg;
+	try { msg = JSON.parse(line); } catch { return; }
+
+	if (msg.id != null && up.inFlight.has(msg.id)) {
+		const entry = up.inFlight.get(msg.id);
+		up.inFlight.delete(msg.id);
+
+		if (entry.method === "tools/list" && entry.listOnly) {
+			up.tools = (msg.result?.tools ?? []).map((t) => t.name);
+			rememberToolsAll();
+			return;
+		}
+		if (entry.method === "__init") return;
+
+		if (entry.method === "tools/list" && listAggregation && listAggregation.clientId === entry.clientId) {
+			const tools = (msg.result?.tools ?? []).filter((t) => !dropToolsFor(up).has(t.name)).map((t) => shapeTool(t, up.cfg));
+			listAggregation.tools.push(...tools);
+			listAggregation.pending.delete(up.name);
+			if (listAggregation.pending.size === 0) {
+				rememberToolsAll();
+				writeDown({ jsonrpc: "2.0", id: entry.clientId, result: { tools: listAggregation.tools } });
+				listAggregation = null;
+			}
+			return;
+		}
+		if (entry.method === "tools/call") {
+			writeDown({ ...msg, id: entry.clientId, result: shapeResult(entry.toolName, msg.result, up.cfg) });
+			return;
+		}
+		writeDown({ ...msg, id: entry.clientId });
+		return;
+	}
+
+	// request from the upstream server: fresh downstream id, route back later
+	if (msg.id != null && msg.method) {
+		const downstreamId = 1000000 + up.nextId++ * 7;
+		up.serverReq.set(downstreamId, msg.id);
+		writeDown({ ...msg, id: downstreamId });
+		return;
+	}
+
+	// notification from upstream: forward as-is
+	writeDown(msg);
+}
+
+upstreams.forEach((up) => {
+	createInterface({ input: up.child.stdout }).on("line", (line) => handleUpstreamLine(up, line));
+});

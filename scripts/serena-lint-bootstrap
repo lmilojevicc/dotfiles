@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Create/rebuild the serena-lint-adapter venv: serena-agent + the external-LSP
+# adapter from this repo (editable install), so Serena can run LSP-speaking
+# linters (ruff, oxlint) registered via solidlsp's entry-point mechanism.
+#
+# Run after pulling the repo or after bumping serena-agent:
+#   serena-lint-bootstrap
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+venv="$HOME/.local/share/serena-lint-adapter/venv"
+
+uv venv "$venv" --python 3.12
+uv pip install --python "$venv/bin/python" serena-agent -e "$repo/scripts/serena-lint-adapter"
+
+"$venv/bin/python" - <<'EOF'
+import serena_lint_adapter
+
+serena_lint_adapter.register()
+print("serena-lint-adapter: registered python_ruff + typescript_oxlint")
+EOF
+echo "venv ready: $venv/bin/serena"

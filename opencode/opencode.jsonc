@@ -355,6 +355,16 @@
           "startup": 60000,
         },
       },
+      // Serena code intelligence (lean MCP proxy; pyrefly-strict + tsgo primaries).
+      // OpenCode v2 has no native LSP (v1 `lsp` config is accepted and ignored).
+      // Run `serena-lint-bootstrap` once per machine; kill stale serena MCP
+      // processes (or use `--standalone`) after config changes — the background
+      // service reuses MCP server processes across runs.
+      "serena": {
+        "type": "local",
+        "command": ["lean-mcp", "/home/milo/dotfiles/scripts/lean-mcp-profiles/serena-lean.json"],
+        "disabled": false,
+      },
     },
   },
   "plugins": [

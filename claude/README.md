@@ -64,38 +64,28 @@ list those newer tool names, so an editor will flag them even though Claude hono
 Deny rules are a guardrail, not a security boundary — they cover Claude's file tools, not
 Bash. Current count: 380 rules (190 paths × Read/Edit, plus the 8 tool names).
 
-## Plugins and language servers
+## Plugins and code intelligence
 
 `enabledPlugins` in `settings.json` is the list. Plugin scope is user scope, so the entry
 lives in the tracked file Claude Code itself edits.
 
-The four `*-lsp` plugins come from `claude-plugins-official` (Anthropic-maintained, LSP
-tool plus post-edit diagnostics, no MCP server, ~0 always-on tokens): `gopls-lsp`,
-`rust-analyzer-lsp`, `typescript-lsp`, `pyright-lsp` — one per language this repo's
-projects use.
+**Code intelligence is the Serena MCP layer** (see `scripts/lean-mcp-profiles/README.md`
+for the full design, benchmark numbers, and known trade-offs): a lean MCP server
+(`scripts/lean-mcp` + `serena-lean.json`) fronting Serena with pyrefly-strict (Python)
+and tsgo (TypeScript 7) as language-server primaries. Registered user-scope via
+`claude mcp add -s user serena`; requires the adapter venv
+(`~/.local/share/serena-lint-adapter/venv`, created by `serena-lint-bootstrap`).
 
-**A plugin does not include its language server.** It ships an `lspServers` entry in
-`plugin.json` naming a command (`gopls`, `rust-analyzer`, `typescript-language-server`,
-`pyright-langserver`) and its extensions; Claude Code starts that command and reports
-`Executable not found in $PATH` until the binary exists. Enabling a plugin in a settings
-file also does not download the plugin: `enabledPlugins` is the intent, the plugin cache
-under `~/.claude/plugins/` is the bits.
-
-`.githooks/claude-plugins` closes both gaps and runs from `.githooks/post-pull` (and via
-`mise run claude-plugins`):
-
-1. reads `enabledPlugins`, installs any id missing from `claude plugin list --json`;
-2. installs the matching server binaries when absent — `npm` into `~/.local` (prefix, so
-   no nix-store or root npm prefix is touched), `go install` into `~/go/bin` (GOBIN),
-   `rustup component add rust-analyzer` or the pinned release tarball when rustup is
-   absent.
-
-Versions are pinned in the script's header variables (`gopls_version`, `tls_version`,
-`ts_version`, `pyright_version`, `ra_tag`); bump there and re-run with `--force`.
+The former native LSP plugins (`gopls-lsp`, `rust-analyzer-lsp`, `typescript-lsp`,
+`pyright-lsp`) and the cc-lens skills-dir plugin are disabled in `enabledPlugins` and
+were uninstalled — measured on a planted-error benchmark, Serena matched their accuracy
+with less cache traffic, and one surface serves every harness. `cc-lens@skills-dir:
+false` stays explicit because skills-directory plugins load by default when linked.
+`.githooks/claude-plugins` still installs whatever `enabledPlugins` enables (the LSP
+binary installs were removed with the plugins).
 
 `claude plugin uninstall` removes the `enabledPlugins` entry, so it also rewrites this
-file — a local uninstall shows up as a diff here. Re-run the hook or `claude plugin
-install <id> --scope user` to put it back.
+file — a local uninstall shows up as a diff here.
 
 `settings.json` is exempt from oxfmt (`.oxfmtrc.json` `ignorePatterns`). Claude Code
 rewrites the file itself whenever it saves a setting and expands every inline array, so
