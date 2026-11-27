@@ -1,0 +1,40 @@
+{
+  "upstream": {
+    "command": "/home/milo/.local/share/serena-lint-adapter/venv/bin/serena",
+    "args": [
+      "start-mcp-server",
+      "--project-from-cwd",
+      "--agent-interface",
+      "tools",
+      "--mode",
+      "/home/milo/dotfiles/scripts/lean-mcp-profiles/serena-code-intel.yml",
+      "--enable-web-dashboard",
+      "false"
+    ]
+  },
+  "tools": {
+    "compactDescriptions": 160,
+    "dropTools": [
+      "create_text_file",
+      "replace_content",
+      "replace_in_files",
+      "replace_symbol_body",
+      "insert_after_symbol",
+      "insert_before_symbol",
+      "safe_delete_symbol",
+      "read_file",
+      "list_dir",
+      "find_file",
+      "search_for_pattern",
+      "execute_shell_command",
+      "write_memory",
+      "read_memory",
+      "delete_memory",
+      "edit_memory",
+      "rename_memory",
+      "list_memories",
+      "onboarding",
+      "initial_instructions"
+    ]
+  }
+}

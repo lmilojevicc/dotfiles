@@ -1,0 +1,15 @@
+[project]
+name = "serena-lint-adapter"
+version = "0.1.0"
+description = "Registers LSP-speaking linters (ruff, oxlint) as external Serena language servers"
+requires-python = ">=3.11"
+
+[project.entry-points."solidlsp.language_server_registration"]
+serena_lint_adapter = "serena_lint_adapter:register"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["serena_lint_adapter*"]

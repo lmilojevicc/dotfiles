@@ -1,0 +1,20 @@
+# Pyrefly strict — drop into a project root as `pyrefly.toml` (or merge the
+# [errors] block into an existing one). Serena's python_pyrefly primary and
+# pi-lens's pyrefly runner both read this.
+project-includes = ["src"]
+
+[errors]
+missing-import = "error"
+missing-attribute = "error"
+bad-assignment = "error"
+bad-argument-type = "error"
+bad-return = "error"
+not-callable = "error"
+not-iterable = "error"
+unsupported-operation = "error"
+unbound-name = "error"
+unused-import = "warn"
+unused-variable = "warn"
+implicit-any = "warn"
+unannotated-parameter = "warn"
+unannotated-return = "warn"
