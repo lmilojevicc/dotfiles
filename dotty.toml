@@ -114,6 +114,7 @@ links = [
 	{ source = "screenshot-mode", target = "~/.local/bin/screenshot-mode" },
 	{ source = "lean-mcp", target = "~/.local/bin/lean-mcp" },
 	{ source = "serena-lint-bootstrap", target = "~/.local/bin/serena-lint-bootstrap" },
+	{ source = "service-restart", target = "~/.local/bin/service-restart" },
 ]
 
 [packages.starship]

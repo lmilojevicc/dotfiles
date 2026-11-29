@@ -194,6 +194,23 @@ alias agy='agy --dangerously-skip-permissions'
 alias cask-clean='brew list --cask | fzf | xargs brew uninstall --zap'
 alias cli-clean='brew leaves --installed-on-request | fzf | xargs brew uninstall --zap'
 
+# Restart running launchd services whose plist or binary a brew upgrade changed.
+# service-restart (dotfiles/scripts) covers brew services and hand-written
+# agents alike, and leaves a deliberately stopped service stopped.
+function brew() {
+    local -a _args=("${@}")
+    local rc
+
+    command brew "${@}"
+    rc=$?
+
+    if (( rc == 0 )) && [[ "${_args[1]:-}" == "upgrade" ]] && command -v service-restart >/dev/null 2>&1; then
+        service-restart --quiet
+    fi
+
+    return "${rc}"
+}
+
 # Git
 bindkey -s '^Xgc' 'git commit -m ""'
 bindkey -s '^Xgs' 'git status --short\n'
