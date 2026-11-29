@@ -7,6 +7,11 @@ export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 
+# Telemetry opt-outs for the installed CLI tooling (see the file for provenance).
+# Kept in a shared file because login shells read .zprofile and interactive
+# non-login shells (new tmux panes) read only .zshrc.
+[[ -f "$HOME/.config/zsh/no-telemetry.sh" ]] && source "$HOME/.config/zsh/no-telemetry.sh"
+
 # Machines other than the home one label themselves in the starship prompt
 # (starship reads [hostname] detect_env_vars = STARSHIP_REMOTE_HOST).
 [[ "$(hostname -s)" != "lychee" ]] && export STARSHIP_REMOTE_HOST=1
@@ -204,7 +209,7 @@ function brew() {
     command brew "${@}"
     rc=$?
 
-    if (( rc == 0 )) && [[ "${_args[1]:-}" == "upgrade" ]] && command -v service-restart >/dev/null 2>&1; then
+    if ((rc == 0)) && [[ "${_args[1]:-}" == "upgrade" ]] && command -v service-restart >/dev/null 2>&1; then
         service-restart --quiet
     fi
 

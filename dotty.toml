@@ -139,6 +139,7 @@ links = [{ source = ".", target = "~/.config/yazi" }]
 links = [
 	{ source = ".zshrc", target = "~/.zshrc" },
 	{ source = ".zprofile", target = "~/.zprofile" },
+	{ source = "no-telemetry.sh", target = "~/.config/zsh/no-telemetry.sh" },
 ]
 
 [collections.terminal]

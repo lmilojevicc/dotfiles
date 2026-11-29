@@ -1,6 +1,10 @@
 # Machine-local login exports must be present before mise initializes shims.
 [[ -f "$HOME/.zprofile.local" ]] && source "$HOME/.zprofile.local"
 
+# Telemetry opt-outs for the installed CLI tooling (see the file for provenance).
+# Login shells include non-interactive ones, so this must come before mise.
+[[ -f "$HOME/.config/zsh/no-telemetry.sh" ]] && source "$HOME/.config/zsh/no-telemetry.sh"
+
 # Must precede shim activation: shims resolve config via MISE_ENV.
 export MISE_ENV="${MISE_ENV:-macos}"
 
