@@ -5,21 +5,25 @@
  * model trained on either surface gets the same answers.
  */
 
-/** Default and longest wait of `tasks wait`, in seconds. */
-export const DEFAULT_WAIT_SECONDS = 30;
+/** Longest wait of `tasks wait`, in seconds; without a --timeout the wait ends when the task exits. */
 export const MAX_WAIT_SECONDS = 600;
 
 export type Control =
 	| { verb: "list" }
 	| { verb: "output" | "stop" | "peek"; id: string }
-	| { verb: "wait"; id: string; timeout: number }
+	| { verb: "wait"; id?: string; timeout: number }
 	| { verb: "usage"; error?: string };
 
 export const USAGE = [
 	"usage: tasks                              list background tasks",
 	"       tasks output <id>                  what it printed since you last saw its output",
 	"       tasks peek <id>                    its recent output, without marking it read",
-	`       tasks wait <id> [--timeout <secs>]  wait for it to exit (default ${DEFAULT_WAIT_SECONDS}s, at most ${MAX_WAIT_SECONDS}s)`,
+	"       tasks wait <id> [--timeout <secs>]  wait for it to exit (no timeout means until it does; at most " +
+		MAX_WAIT_SECONDS +
+		"s)",
+	"       tasks wait                         wait for the next task to exit (at most " +
+		MAX_WAIT_SECONDS +
+		"s)",
 	"       tasks stop <id>                    stop it (SIGTERM, then SIGKILL after 2s)",
 ].join("\n");
 
@@ -70,9 +74,12 @@ export function parseControl(command: string): Control | undefined {
 			return { verb: "usage", error: `tasks ${verb}: unexpected ${word}` };
 		}
 	}
-	if (id === undefined) return { verb: "usage", error: `tasks ${verb} needs a task id` };
-	if (verb !== "wait") return { verb, id };
-	return { verb, id, timeout: Math.min(timeout ?? DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS) };
+	if (verb !== "wait") {
+		if (id === undefined) return { verb: "usage", error: `tasks ${verb} needs a task id` };
+		return { verb, id };
+	}
+	// Without an id, the wait ends when the next task exits.
+	return { verb, id, timeout: Math.min(timeout ?? MAX_WAIT_SECONDS, MAX_WAIT_SECONDS) };
 }
 
 /**
@@ -110,7 +117,8 @@ export function toolControl(input: Record<string, unknown>): Control {
 		return { verb: "usage", error: `tasks: unknown command ${String(verb)}` };
 	const rawId = input.id ?? input.task ?? input.task_id;
 	const id = taskId(rawId);
-	if (id === undefined) return { verb: "usage", error: `tasks ${verb} needs a task id` };
+	if (verb !== "wait" && id === undefined)
+		return { verb: "usage", error: `tasks ${verb} needs a task id` };
 	if (verb !== "wait") return { verb, id: String(rawId) };
 	const rawTimeout = input.timeout ?? input.wait_timeout;
 	const timeout = Number(rawTimeout);
@@ -120,8 +128,8 @@ export function toolControl(input: Record<string, unknown>): Control {
 	}
 	return {
 		verb: "wait",
-		id: String(rawId),
-		timeout: Math.min(timeout || DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS),
+		id: id === undefined ? undefined : String(rawId),
+		timeout: Math.min(timeout || MAX_WAIT_SECONDS, MAX_WAIT_SECONDS),
 	};
 }
 

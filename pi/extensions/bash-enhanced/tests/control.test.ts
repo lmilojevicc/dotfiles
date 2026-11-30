@@ -9,7 +9,13 @@ test("tasks commands parse, with a leading cd and the usual id spellings", () =>
 	assert.deepEqual(parseControl("tasks %3"), { verb: "output", id: "%3" });
 	assert.deepEqual(parseControl("tasks peek 3"), { verb: "peek", id: "3" });
 	assert.deepEqual(parseControl("cd /repo && tasks kill 2"), { verb: "stop", id: "2" });
-	assert.deepEqual(parseControl("tasks wait 2"), { verb: "wait", id: "2", timeout: 30 });
+	assert.deepEqual(parseControl("tasks wait 2"), { verb: "wait", id: "2", timeout: 600 });
+	assert.deepEqual(parseControl("tasks wait"), { verb: "wait", id: undefined, timeout: 600 });
+	assert.deepEqual(parseControl("tasks wait --timeout 90"), {
+		verb: "wait",
+		id: undefined,
+		timeout: 90,
+	});
 	assert.deepEqual(parseControl("tasks wait 2 --timeout 90"), {
 		verb: "wait",
 		id: "2",

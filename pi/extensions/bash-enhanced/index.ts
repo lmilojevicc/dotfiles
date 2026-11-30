@@ -38,7 +38,6 @@ import {
 import { Box, Text } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import {
-	DEFAULT_WAIT_SECONDS,
 	MAX_WAIT_SECONDS,
 	type Control,
 	parseControl,
@@ -259,7 +258,7 @@ export default function bashImproved(pi: ExtensionAPI): void {
 		),
 		timeout: Type.Optional(
 			Type.Number({
-				description: `Seconds a wait waits for the exit (default ${DEFAULT_WAIT_SECONDS}s, at most ${MAX_WAIT_SECONDS}s)`,
+				description: `Optional shorter ceiling for a wait, in seconds; without it the wait ends when the task exits (never longer than ${MAX_WAIT_SECONDS}s)`,
 			}),
 		),
 	});
@@ -564,6 +563,77 @@ export default function bashImproved(pi: ExtensionAPI): void {
 		return `Stopped task ${task.id} ${title(task)}.`;
 	}
 
+	/**
+	 * `tasks wait` with no id: block until a running task exits, the ceiling passes or the user
+	 * sends a message. The ended task's report comes inline; the rest still get their messages.
+	 */
+	async function runWaitAny(
+		table: TaskTable,
+		timeout: number,
+		signal: AbortSignal | undefined,
+		interrupt?: () => boolean,
+	): Promise<{ text: string; exitCode: number }> {
+		const running = table.running();
+		if (running.length === 0)
+			return {
+				text: `No background task is running; nothing to wait for.\n${listTasks([...table.tasks.values()])}`,
+				exitCode: 0,
+			};
+		for (const task of running) task.watchers++;
+		let poll: NodeJS.Timeout | undefined;
+		try {
+			const interrupted = await new Promise<boolean>((resolve, reject) => {
+				const done = (value: boolean) => {
+					clearTimeout(timer);
+					clearInterval(poll);
+					signal?.removeEventListener("abort", onAbort);
+					resolve(value);
+				};
+				const onAbort = () => {
+					clearTimeout(timer);
+					clearInterval(poll);
+					reject(new Error("aborted"));
+				};
+				const timer = setTimeout(() => done(false), timeout * 1000);
+				if (signal?.aborted) return onAbort();
+				signal?.addEventListener("abort", onAbort, { once: true });
+				if (interrupt) poll = setInterval(() => interrupt() && done(true), INTERRUPT_POLL_MS);
+				void Promise.race(running.map((task) => task.ended)).then(() => done(false));
+			});
+			const ended = running.filter((task) => !task.running);
+			if (ended.length > 0) {
+				for (const task of ended) task.reported = true;
+				const still = running.filter((task) => task.running);
+				const text = [
+					...ended.map(endReport),
+					still.length > 0
+						? `${still.length} task${still.length === 1 ? "" : "s"} still running (${still.map((task) => task.id).join(", ")}); end your turn and you will be re-invoked as each exits.`
+						: "",
+				]
+					.filter(Boolean)
+					.join("\n\n");
+				const failures = ended.filter(failed);
+				return {
+					text,
+					exitCode:
+						failures.length === 0 ? 0 : Math.max(1, ...failures.map((task) => task.exitStatus())),
+				};
+			}
+			if (interrupted)
+				return {
+					text: `Stopped waiting to handle an incoming message; ${running.length} task${running.length === 1 ? "" : "s"} keep running and you get a message as each exits. End your turn and you will be re-invoked when one does.`,
+					exitCode: 0,
+				};
+			return {
+				text: `Waited ${timeout}s; ${running.length} task${running.length === 1 ? "" : "s"} still running. End your turn and you will be re-invoked when one exits, or wait again.\n\n${listTasks([...table.tasks.values()])}`,
+				exitCode: 0,
+			};
+		} finally {
+			clearInterval(poll);
+			for (const task of running) task.watchers--;
+		}
+	}
+
 	/** Answer a `tasks` call, from the tool or from the bash command: its text and exit status. */
 	async function runControl(
 		table: TaskTable,
@@ -577,6 +647,8 @@ export default function bashImproved(pi: ExtensionAPI): void {
 				exitCode: control.error ? 2 : 0,
 			};
 		if (control.verb === "list") return { text: listTasks([...table.tasks.values()]), exitCode: 0 };
+		if (control.verb === "wait" && control.id === undefined)
+			return await runWaitAny(table, control.timeout, signal, interrupt);
 		const task = table.get(taskId(control.id) ?? 0);
 		if (!task)
 			return {
@@ -593,13 +665,13 @@ export default function bashImproved(pi: ExtensionAPI): void {
 			const interrupted = await waitFor(task, control.timeout, signal, interrupt);
 			if (task.running && interrupted) {
 				return {
-					text: `Stopped waiting to handle an incoming message; task ${task.id} keeps running and you get a message when it exits.\n\n${progressReport(task)}`,
+					text: `Stopped waiting to handle an incoming message; task ${task.id} keeps running and you get a message when it exits. End your turn and it re-invokes you with the result.\n\n${progressReport(task)}`,
 					exitCode: 0,
 				};
 			}
 			if (task.running) {
 				return {
-					text: `Waited ${control.timeout}s; it keeps running and you get a message when it exits.\n\n${progressReport(task)}`,
+					text: `Waited ${control.timeout}s; it keeps running. End your turn and you will be re-invoked when it exits, or wait again.\n\n${progressReport(task)}`,
 					exitCode: 0,
 				};
 			}
@@ -615,10 +687,10 @@ export default function bashImproved(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		...base,
-		description: `${base.description.replace(/\s*Optionally provide a timeout in seconds\.\s*$/, "")} A command still running after ${WAIT_SECONDS}s is not killed: it keeps running as a background task, you get its output so far, and you get a message when it exits (unless you waited for it or stopped it). run_in_background: true starts it in the background right away; ready: {port} or {log} also waits until a server is ready. notify: <regex> (implies run_in_background) sends output lines matching a regular expression as messages while the task runs, so a failing watcher or a ready server reaches you without polling. A message from the user moves a waiting command to the background early. A command that starts by sleeping ${MIN_REFUSED_SLEEP_SECONDS}s or more (\`sleep 30 && …\`) is not run: tasks report back on their own. Manage background tasks with the \`tasks\` tool, or with the \`tasks\` command run on its own: \`tasks\` lists them, \`tasks output <id>\` shows new output, \`tasks peek <id>\` its recent output without marking it read, \`tasks wait <id> [--timeout <secs>]\` waits for one to exit, \`tasks stop <id>\` stops one. Optionally provide a timeout in seconds to kill the command, also once it runs in the background.`,
+		description: `${base.description.replace(/\s*Optionally provide a timeout in seconds\.\s*$/, "")} A command still running after ${WAIT_SECONDS}s is not killed: it keeps running as a background task, you get its output so far, and you get a message when it exits (unless you waited for it or stopped it), and the task keeps running across turns: keep working, or end your turn and the exit message re-invokes you — never poll or guess a timeout. run_in_background: true starts it in the background right away; ready: {port} or {log} also waits until a server is ready. notify: <regex> (implies run_in_background) sends output lines matching a regular expression as messages while the task runs, so a failing watcher or a ready server reaches you without polling. A message from the user moves a waiting command to the background early. A command that starts by sleeping ${MIN_REFUSED_SLEEP_SECONDS}s or more (\`sleep 30 && …\`) is not run: tasks report back on their own. Manage background tasks with the \`tasks\` tool, or with the \`tasks\` command run on its own: \`tasks\` lists them, \`tasks output <id>\` shows new output, \`tasks peek <id>\` its recent output without marking it read, \`tasks wait <id>\` waits for one to exit until it does (at most 600s), \`tasks wait\` for the next one to exit, \`tasks stop <id>\` stops one. Optionally provide a timeout in seconds to kill the command, also once it runs in the background.`,
 		promptGuidelines: [
 			`A bash command still running after ${WAIT_SECONDS}s keeps running as a numbered background task and you get its output so far; when it exits you get a message with its result, unless you already waited for it or stopped it. Start servers, watchers and long builds with run_in_background: true, and give long commands a short description.`,
-			"Don't sleep or poll to wait for a background task; keep working on something else, and the exit message comes on its own. Check on one with the tasks tool: `tasks output <id>` reads its new output, `tasks peek <id>` looks without marking it read, `tasks wait <id>` waits for one, `tasks stop <id>` stops one, `tasks` lists them. (The same verbs work typed into bash as a command of their own, but not in pipelines.) End your turn with tasks still running only when they should outlive it, like a server the user wants left up.",
+			"Don't sleep, poll or guess timeouts to wait for a background task. If you have other work, keep working: its exit message arrives on its own and steers your turn. If nothing else is useful, end your turn — the task keeps running across turns and its exit message re-invokes you with the result. Only when your very next step needs the result, block with `tasks wait <id>` (it returns the moment the task exits, at most 600s); `tasks wait` with no id waits for the next of several tasks to exit. `tasks output <id>` reads new output, `tasks peek <id>` looks without marking it read, `tasks stop <id>` stops one, `tasks` lists them; the same verbs work typed into bash as a command of their own, but not in pipelines. Only a server the user wants left running should outlive your reply.",
 			'Start a server with `ready`, such as `ready: {port: 3000}` or `ready: {log: "Listening on"}`: the call returns once it is ready, exits, or the readiness timeout runs out, so you need no curl loop.',
 			'Watch a running task with notify instead of polling: `notify: "ERROR|listening on"` sends matching output lines as messages while it runs.',
 			"Don't cut output short out of habit (`… | head -50`): the tool truncates long output itself, saves the full output to a file it names, and the end of the output is usually what matters.",
@@ -882,10 +954,10 @@ export default function bashImproved(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "tasks",
 		label: "Background tasks",
-		description: `Manage the background tasks of the bash tool: list them, read what one printed since you last saw its output (output), look at its recent output without marking it read (peek), wait for one to exit (wait), or stop one. The same verbs work typed into bash as a command of its own (\`tasks output 3\`), but not in pipelines. A wait returns early when the user sends a message; the exit message still comes.`,
+		description: `Manage the background tasks of the bash tool: list them, read what one printed since you last saw its output (output), look at its recent output without marking it read (peek), wait for one to exit — until it does, at most 600s, or the next one to exit with no id — or stop one. The same verbs work typed into bash as a command of its own (\`tasks output 3\`), but not in pipelines. A wait returns early when the user sends a message; the exit message still comes.`,
 		promptSnippet: "List, read, wait for or stop the bash tool's background tasks",
 		promptGuidelines: [
-			"Use the tasks tool to check on or stop a background task: `tasks wait <id>` when your next step needs its result, `tasks output <id>` to read its new output, `tasks peek <id>` to look without marking it read, `tasks stop <id>` to stop it, `tasks` to list them. Without an id the wait's timeout defaults to 30s.",
+			"Use the tasks tool to check on or stop a background task: `tasks wait <id>` when your next step needs its result (it returns the moment the task exits, or early when the user sends a message), `tasks wait` alone to wait for the next of several tasks to exit, `tasks output <id>` to read its new output, `tasks peek <id>` to look without marking it read, `tasks stop <id>` to stop it, `tasks` to list them.",
 		],
 		parameters: tasksParameters,
 		prepareArguments(args: unknown): Static<typeof tasksParameters> {

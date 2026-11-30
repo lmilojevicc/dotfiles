@@ -244,7 +244,7 @@ test("run_in_background returns at once; `tasks` lists, reads, waits and stops, 
 		// A wait that runs out says so and shows what is new; `ready` was already in the bash result.
 		assert.match(
 			results[2],
-			/^Waited 1\.5s; it keeps running and you get a message when it exits\.\n\nTask 1 Start the dev server is still running \(for \d+s\)\.\nNew output:\ntick\nFull output: /,
+			/^Waited 1\.5s; it keeps running\. End your turn and you will be re-invoked when it exits, or wait again\.\n\nTask 1 Start the dev server is still running \(for \d+s\)\.\nNew output:\ntick\nFull output: /,
 		);
 		assert.match(results[3], /\nNo new output since you last saw its output\.\n/);
 		assert.equal(results[4], "Stopped task 1 Start the dev server.\n");
@@ -429,9 +429,11 @@ test("the tool text says when a command moves to the background, what the flag s
 		]);
 		assert.match(
 			bashTool?.description ?? "",
-			/`tasks` lists them, `tasks output <id>` shows new output, `tasks peek <id>` its recent output without marking it read, `tasks wait <id> \[--timeout <secs>\]` waits for one to exit, `tasks stop <id>` stops one/,
+			/`tasks` lists them, `tasks output <id>` shows new output, `tasks peek <id>` its recent output without marking it read, `tasks wait <id>` waits for one to exit until it does \(at most 600s\), `tasks wait` for the next one to exit, `tasks stop <id>` stops one/,
 		);
-		assert.match(prompt, /Don't sleep or poll to wait for a background task/);
+		assert.match(prompt, /Don't sleep, poll or guess timeouts to wait for a background task/);
+		assert.match(prompt, /end your turn — the task keeps running across turns/);
+		assert.match(prompt, /Only a server the user wants left running should outlive your reply/);
 		assert.match(
 			prompt,
 			/Start a server with `ready`, such as `ready: \{port: 3000\}`.*so you need no curl loop/,
@@ -1178,6 +1180,29 @@ test("the tasks tool answers with the same verbs as the bash command", async () 
 			results[5],
 			/^1 {2}`echo ready; sleep 5; echo tick; sleep 30` {2}was stopped after/,
 		);
+	} finally {
+		await h.close();
+	}
+});
+
+test("tasks wait with no id waits for the next task to exit and names the rest", async () => {
+	const h = await harness([
+		bash({ command: "sleep 2.5; echo first-done", run_in_background: true }),
+		bash({ command: "sleep 6; echo second-done", run_in_background: true }),
+		tasksTool({ verb: "wait" }),
+		fauxAssistantMessage("Done."),
+	]);
+	try {
+		await h.session.prompt("start both and wait");
+		const results = toolResults(h.session).map(text);
+		assert.match(results[2], /^Background task 1 `sleep 2\.5; echo first-done` exited with code 0/);
+		assert.match(
+			results[2],
+			/\n\n1 task still running \(2\); end your turn and you will be re-invoked as each exits\.$/,
+		);
+		// The task the wait reported inline sends no second message; task 2 still will.
+		await sleep(700);
+		assert.deepEqual(notices(h.session), []);
 	} finally {
 		await h.close();
 	}
