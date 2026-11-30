@@ -65,7 +65,10 @@ dotfiles_format() {
   local rc=0
   if ((${#ox[@]})); then
     dotfiles_require oxfmt || return 1
-    oxfmt --write -- "${ox[@]}" || rc=1
+    # A file listed in .oxfmtrc.json ignorePatterns (claude/settings.json) matches
+    # nothing here; oxfmt would otherwise fail the commit with "Expected at least one
+    # target file".
+    oxfmt --no-error-on-unmatched-pattern --write -- "${ox[@]}" || rc=1
   fi
   if ((${#lua[@]})); then
     dotfiles_require stylua || return 1
