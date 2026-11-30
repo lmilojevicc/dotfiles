@@ -157,7 +157,8 @@ fi
 
 if [ "$fail" -eq 0 ]; then
   # 2. Profile home expansion: ~, $HOME and ${HOME} in command/args/cwd/envFile, so a
-  #    shared profile names the home directory instead of /home/<user>.
+  #    shared profile names the home directory instead of /home/<user>. Only those
+  #    exact forms expand: $HOMEX and ~user must reach the upstream unchanged.
   tmp=$(mktemp -d)
   mkdir -p "$tmp/home/bin" "$tmp/home/sub"
   cat >"$tmp/home/bin/stub.mjs" <<'JS'
@@ -168,7 +169,7 @@ JS
 {
   "upstream": {
     "command": "node",
-    "args": ["~/bin/stub.mjs", "\$HOME/one", "\${HOME}/two"],
+    "args": ["~/bin/stub.mjs", "\$HOME/one", "\${HOME}/two", "\$HOMEX/three", "~user/four"],
     "cwd": "~/sub",
     "env": { "STUB_LOG": "$tmp/argv.log" }
   }
@@ -176,7 +177,7 @@ JS
 JSON
   HOME="$tmp/home" timeout 20 "$proxy" "$tmp/profile.json" >/dev/null 2>&1 || true
   got=$(head -1 "$tmp/argv.log" 2>/dev/null || true)
-  want=$(printf '{"argv":["%s/bin/stub.mjs","%s/one","%s/two"],"cwd":"%s/sub"}' \
+  want=$(printf '{"argv":["%s/bin/stub.mjs","%s/one","%s/two","$HOMEX/three","~user/four"],"cwd":"%s/sub"}' \
     "$tmp/home" "$tmp/home" "$tmp/home" "$tmp/home")
   rm -rf "$tmp"
   [ "$got" = "$want" ] || {

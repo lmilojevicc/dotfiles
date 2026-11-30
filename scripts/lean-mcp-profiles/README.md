@@ -23,8 +23,9 @@ cache traffic than pi-lens there.
 
 `lean-mcp` expands a leading `~`, `$HOME` and `${HOME}` in an upstream's
 `command`, `args` entries, `cwd` and `envFile`, so a profile names the home
-directory instead of `/home/<user>` and works on every machine. Every other
-relative path stays relative to the profile file.
+directory instead of `/home/<user>` and works on every machine. Only those
+exact forms expand: `$HOMEX` and `~user` reach the upstream unchanged. Every
+other relative path stays relative to the profile file.
 
 ## Language servers per project (`.serena/project.yml`)
 
