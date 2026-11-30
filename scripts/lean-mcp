@@ -181,6 +181,14 @@ function ownerOf(toolName) {
 
 const writeDown = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 
+// The one protocol revision this proxy implements end to end. 2026-07-28 adds
+// mandatory result fields (resultType, cache hints) and a server/discover probe,
+// and this proxy builds its own tools/list and tools/call results, so it pins the
+// revision on both sides: clients probing for a newer era get MethodNotFound from
+// server/discover and fall back to initialize, and upstreams are initialized at
+// this revision so their results keep the shape this proxy rewrites.
+const PROTOCOL_VERSION = "2024-11-05";
+
 // routing state
 const inFlightDown = new Map(); // downstream (client) request id -> { kind, ... }
 const listAggregations = new Map(); // client request id -> { pending: Set<upstream name>, tools: [] }
@@ -202,18 +210,29 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 		return;
 	}
 
+	if (msg.id != null && msg.method === "server/discover") {
+		// 2026-07-28-only probe. Answering it, or forwarding it to an upstream that
+		// advertises that revision, would put the client in an era whose result
+		// shapes this proxy does not build; a legacy server has no such method.
+		writeDown({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found: server/discover" } });
+		return;
+	}
+
 	if (msg.method === "initialize") {
 		// Negotiate down to the revision this proxy fully implements. Newer
 		// revisions (e.g. OpenCode's 2026-07-28) mandate result fields in
 		// tools/list responses that shaped results do not carry.
 		writeDown({
 			jsonrpc: "2.0", id: msg.id,
-			result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: profile.serverInfo ?? { name: "lean-mcp", version: "0.1.0" } },
+			result: { protocolVersion: PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: profile.serverInfo ?? { name: "lean-mcp", version: "0.1.0" } },
 		});
 		for (const up of upstreams) {
 			const id = up.nextId++;
 			up.inFlight.set(id, { clientId: null, method: "__init" });
-			up.send({ jsonrpc: "2.0", id, method: "initialize", params: msg.params ?? {} });
+			// Rewrite rather than forward the client's revision: an upstream that
+			// negotiates 2026-07-28 answers in shapes this proxy does not translate
+			// (resultType, _meta envelopes, server-initiated subscriptions).
+			up.send({ jsonrpc: "2.0", id, method: "initialize", params: { ...(msg.params ?? {}), protocolVersion: PROTOCOL_VERSION } });
 		}
 		return;
 	}
