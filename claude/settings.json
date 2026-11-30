@@ -428,7 +428,7 @@
     "dotfiles": {
       "source": {
         "source": "directory",
-        "path": "/home/milo/dotfiles/claude"
+        "path": "~/dotfiles/claude"
       }
     }
   },
