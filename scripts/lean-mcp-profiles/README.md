@@ -52,8 +52,20 @@ language — upstream limitation, adapter is the groundwork for a fix).
 
 ## Guard
 
-`tests/serena-mcp.sh` verifies the manifest, the venv, and a live tools/list
-through the proxy (9 lean tools).
+`tests/serena-mcp.sh` verifies the manifest, the venv, a stub-upstream negotiation
+guard (a modern-probing client and a legacy client must both land on
+`2024-11-05`), and a live tools/list through the proxy (9 lean tools).
+
+## Protocol revision
+
+The proxy pins MCP `2024-11-05` on both sides. It answers the 2026-07-28-only
+`server/discover` probe with `MethodNotFound`, so a client that probes for a
+newer era (OpenCode 2.4 defaults to `protocol: "auto"`) falls back to the
+`initialize` handshake instead of negotiating a revision whose results
+(`resultType`, cache hints, `_meta` envelopes, subscriptions) the proxy does not
+build. It also initializes each upstream at that revision: forwarding the
+client's version let Serena negotiate 2026-07-28 and answer in shapes the proxy
+cannot translate.
 
 ## Known trade-offs
 
