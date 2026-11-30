@@ -33,6 +33,7 @@
     "~/.pi/agent/extensions/cliproxyapi-models",
     "~/.pi/agent/extensions/model-blacklist",
     "~/.pi/agent/extensions/model-instructions",
+    "~/.pi/agent/extensions/permission-yolo",
     "-builtin:mcp"
   ],
   "defaultTools": ["+codemode", "+find", "+grep", "+tool_search"],

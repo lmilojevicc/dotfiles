@@ -1,6 +1,7 @@
 {
   "permissionReviewLog": false,
   "debugLog": false,
+  "authorizerChain": ["yolo"],
   "permission": {
     "*": "allow",
     "external_directory": "allow",
