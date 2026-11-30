@@ -44,6 +44,7 @@ Installed CLI tools: `jq`, `yq`, `ast-grep`, `ripgrep-all`, `duckdb`, `anydoc` (
 - If the repo pins no linter or formatter, run one read-only to find issues; do not let it rewrite files.
 - Always pin tool versions—never `@latest`. When unpinned, look up the current release from the official source, prefer one released at least a few days ago, and report the version run.
 - Never add tools to a repo, change tool config, or install packages globally unless asked or confirmed.
+- Prefer direct tool calls. Use a script tool (`code` in OpenCode, `codemode` in Pi) only when one script replaces several calls (batch, chain, filter large output), and keep what it prints small.
 
 ## Evidence Before Claims
 

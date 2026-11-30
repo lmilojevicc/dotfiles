@@ -9,17 +9,17 @@
 
 ## Layout
 
-| Path                                                 | Notes                                                                                                                        |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `zsh/`, `starship/`, `tmux/`, `ghostty/`, `wezterm/` | Shell and terminal                                                                                                           |
-| `nvim/`                                              | Lua config (lazy.nvim); format with StyLua (`nvim/.stylua.toml`); `lazy-lock.json` is tool-managed                           |
-| `mise/config.toml`                                   | Runtimes and global CLI tools                                                                                                |
-| `scripts/`                                           | Small CLIs linked into `~/.local/bin`                                                                                        |
-| `tests/`                                             | Repo self-checks, one `bash tests/<name>.sh` per guard                                                                       |
-| `pi/`                                                | Pi coding agent (see below)                                                                                                  |
-| `agents/`                                            | Harness-neutral agent instructions: `AGENTS.md` (all agents) and `orchestrator.md` (main agent only)                         |
-| `opencode/`                                          | OpenCode config and subagents; omni's prompt is `{file:}` of `agents/orchestrator.md` (guard: `tests/opencode-omni-sync.sh`) |
-| `aerospace/`, `rift/`, `omniwm/`, `neru/`            | macOS window management                                                                                                      |
+| Path                                                 | Notes                                                                                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `zsh/`, `starship/`, `tmux/`, `ghostty/`, `wezterm/` | Shell and terminal                                                                                                                         |
+| `nvim/`                                              | Lua config (lazy.nvim); format with StyLua (`nvim/.stylua.toml`); `lazy-lock.json` is tool-managed                                         |
+| `mise/config.toml`                                   | Runtimes and global CLI tools                                                                                                              |
+| `scripts/`                                           | Small CLIs linked into `~/.local/bin`                                                                                                      |
+| `tests/`                                             | Repo self-checks, one `bash tests/<name>.sh` per guard                                                                                     |
+| `pi/`                                                | Pi coding agent (see below)                                                                                                                |
+| `agents/`                                            | Harness-neutral agent instructions: `AGENTS.md` (all agents) and `orchestrator.md` (main agent only)                                       |
+| `opencode/`                                          | OpenCode CLI and bb profiles, subagents and plugins (see below); `agents/orchestrator.md` is appended by a plugin, never an agent `system` |
+| `aerospace/`, `rift/`, `omniwm/`, `neru/`            | macOS window management                                                                                                                    |
 
 ## Pi
 
@@ -31,9 +31,20 @@
 - `pi/prompts/` holds prompt templates, one `.md` file per `/command` (`state-machines.md` → `/state-machines`). It is linked into both `~/.pi/agent/prompts` and `~/.pi/agent-bb/prompts`, so new commands load in plain Pi and in BB after `/reload`.
 - Pi docs and types ship with the managed install: `~/.pi/agent/install/releases/<version>/node_modules/@earendil-works/pi-coding-agent/{docs,dist}`. Read them instead of guessing the API; Pi cannot unload an extension it loaded from settings.
 
+## OpenCode
+
+- Two profiles, the same split as Pi: CLI `~/.config/opencode` and bb `~/.config/opencode-bb`. Both load the shared base `opencode/opencode.json` (secret denies, MCP servers, plugin options) and then their own `opencode.jsonc`: `opencode/opencode.jsonc` (CLI) or `opencode/bb/opencode.jsonc` (bb). Neither sets `default_agent` or an orchestrator agent: both start on the built-in `build` agent. Permissions concatenate in that order and the last match wins; details in `opencode/README.md`.
+- The orchestrator policy (`agents/orchestrator.md`) is appended, never an agent `system`: the CLI's `opencode-orchestrator-instructions` plugin adds it to root sessions only (children, titles and compactions get nothing), and bb's agent-instructions plugin does the same for its threads. An agent whose `system` held the file would replace OpenCode's base prompt.
+- bb uses the bb profile only after its OpenCode provider setting "OpenCode config directory" is set to an absolute path such as `/home/<user>/.config/opencode-bb` (`$HOME` expanded; bb passes the value through unexpanded and OpenCode does not expand `~`, so `~/.config/opencode-bb` would load a literal `./~/` directory with none of the secret denies). It becomes `OPENCODE_CONFIG_DIR`. The user sets it in bb's settings (not in this repo); agents do not change it.
+- `OPENCODE_CONFIG_DIR` replaces the global config dir, so the bb profile links its own `AGENTS.md`, `agents/`, `plugins/` and `commands/` (`dotty.toml`); new shared files need a link in both profiles.
+- OpenCode loads every directory under `opencode/plugins/` in both profiles. Remove a CLI-only plugin from bb with `"-<plugin id>"` in `opencode/bb/opencode.jsonc`, and classify every new plugin directory in `tests/opencode-trim.sh`.
+- Put settings both profiles need in `opencode.json` (plain JSON, so explain them in `opencode/README.md`), profile-only settings in the profile's `opencode.jsonc`. Guards: `tests/opencode-profiles.sh` (layout), `tests/opencode-trim.sh` (tool and agent trim), `tests/opencode-instructions.sh` (orchestrator prompt and agent prompts).
+- Inspect a profile without touching the live service: `OPENCODE_CONFIG_DIR=<dir> opencode debug agents --standalone` prints each agent's effective permissions.
+
 ## Testing
 
 - Pi extensions: `npm --prefix pi/extensions/<name> test`.
+- OpenCode plugins: `bun test` in `opencode/plugins/<name>` (or `bun run test`).
 - Scripts: `bash tests/<name>.sh` (`screenshot-mode` needs macOS BSD `sed`; `mise-migration` predates the per-host `mise/config.<host>.toml` split and fails on the missing shared config — fix or retire it when convenient).
 - Neovim: `nvim --headless -u NONE -l nvim/tests/<name>.lua` (each file's header has the exact command).
 - Report failures as they are; do not weaken tests to make them pass.

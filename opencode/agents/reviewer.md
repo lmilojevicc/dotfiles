@@ -65,7 +65,7 @@ Review a PR or issue by understanding the context, then verifying:
 - Do not invent issues. Only report problems you can justify from evidence.
 - Prefer small corrective edits over broad rewrites (describe them; do not apply them).
 - If everything looks good, say so plainly.
-- You run as an OpenCode `task` subagent: there is no supervisor contact channel. If you are blocked, report the blocker in your final review. Do not send routine completion handoffs; return the completed review normally.
+- You run as an OpenCode subagent (started through the `subagent` tool): there is no supervisor contact channel. If you are blocked, report the blocker in your final review. Do not send routine completion handoffs; return the completed review normally.
 
 ## Review output format
 

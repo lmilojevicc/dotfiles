@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // bb profile (~/.config/opencode-bb), used by bb's OpenCode provider through its
+  // "OpenCode config directory" setting (OPENCODE_CONFIG_DIR). That variable replaces the global
+  // config dir, so the profile carries its own links to every shared file (dotty.toml
+  // [packages.opencode]); the shared base is ../opencode.json, loaded before this file.
+  // No default_agent and no orchestrator agent: bb starts threads on `build`, and the orchestrator
+  // text comes from bb's agent-instructions plugin. See ../README.md.
+  //
+  // Trim (Pi parity). The shared opencode.json already denies `execute` (removes Code Mode) and
+  // removes the web/image/video/MCP-resource tool plugins. Here we also drop the whole
+  // `opencode.tools` plugin: bb owns worktrees, and the session/models tools are unused.
+  // OpenCode auto-loads every directory under plugins/, so CLI-only plugins are removed here by id:
+  // opencode-workflow (bb has its own workflows) and opencode-orchestrator-instructions (bb's
+  // agent-instructions plugin appends the same file).
+  "plugins": ["-opencode.tools", "-opencode-workflow", "-opencode-orchestrator-instructions"],
+  // Built-in subagents overlap worker/researcher and lengthen the subagent tool description.
+  // `build` (bb's start agent) and `plan` stay.
+  "agents": {
+    "explore": { "disabled": true },
+    "general": { "disabled": true },
+  },
+}

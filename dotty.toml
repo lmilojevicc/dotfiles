@@ -3,9 +3,10 @@ version = 1
 [packages.aerospace]
 links = [{ source = ".", target = "~/.config/aerospace" }]
 
-# Harness-neutral agent instructions, one source each (guard: tests/opencode-omni-sync.sh).
-# OpenCode's omni agent reads orchestrator.md through opencode.jsonc ({file:}); the bb
-# agent-instructions plugin reads it through its `file` setting.
+# Harness-neutral agent instructions, one source each (guard: tests/opencode-instructions.sh).
+# Plain Pi appends orchestrator.md through APPEND_SYSTEM.md, OpenCode's CLI profile through the
+# opencode-orchestrator-instructions plugin (root sessions only), and bb through its
+# agent-instructions plugin (`file` setting). No OpenCode agent `system` holds the file.
 [packages.agents]
 links = [
 	# Shared rules for every agent, workers included. Pi children inherit them via
@@ -13,6 +14,7 @@ links = [
 	{ source = "AGENTS.md", target = "~/.pi/agent/AGENTS.md" },
 	{ source = "AGENTS.md", target = "~/.pi/agent-bb/AGENTS.md" },
 	{ source = "AGENTS.md", target = "~/.config/opencode/AGENTS.md" },
+	{ source = "AGENTS.md", target = "~/.config/opencode-bb/AGENTS.md" },
 	# Orchestrator-only rules for plain Pi. pi-subagents empties the append slot, so children never see this.
 	{ source = "orchestrator.md", target = "~/.pi/agent/APPEND_SYSTEM.md" },
 ]
@@ -61,12 +63,23 @@ links = [{ source = "settings.toml", target = "~/.config/omniwm/settings.toml" }
 
 [packages.opencode]
 links = [
+	# CLI profile. opencode.json is the shared base (both profiles); opencode.jsonc is CLI-only.
 	{ source = "agents", target = "~/.config/opencode/agents" },
+	{ source = "opencode.json", target = "~/.config/opencode/opencode.json" },
 	{ source = "opencode.jsonc", target = "~/.config/opencode/opencode.jsonc" },
 	{ source = "cli.json", target = "~/.config/opencode/cli.json" },
 	{ source = "themes", target = "~/.config/opencode/themes" },
 	{ source = "plugins", target = "~/.config/opencode/plugins" },
 	{ source = "commands", target = "~/.config/opencode/commands" },
+	# bb profile: bb's OpenCode provider setting "OpenCode config directory" = $HOME/.config/opencode-bb
+	# as an absolute path (bb and OpenCode do not expand "~": a literal ~ loads ./~/ with no secret denies).
+	# (OPENCODE_CONFIG_DIR replaces the global config dir, so every shared file needs its own link).
+	# No cli.json/themes: bb has no TUI. Shared AGENTS.md: [packages.agents].
+	{ source = "opencode.json", target = "~/.config/opencode-bb/opencode.json" },
+	{ source = "bb/opencode.jsonc", target = "~/.config/opencode-bb/opencode.jsonc" },
+	{ source = "agents", target = "~/.config/opencode-bb/agents" },
+	{ source = "plugins", target = "~/.config/opencode-bb/plugins" },
+	{ source = "commands", target = "~/.config/opencode-bb/commands" },
 ]
 
 [packages.pi]
