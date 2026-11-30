@@ -1,13 +1,13 @@
 {
   "upstream": {
-    "command": "/home/milo/.local/share/serena-lint-adapter/venv/bin/serena",
+    "command": "$HOME/.local/share/serena-lint-adapter/venv/bin/serena",
     "args": [
       "start-mcp-server",
       "--project-from-cwd",
       "--agent-interface",
       "tools",
       "--mode",
-      "/home/milo/dotfiles/scripts/lean-mcp-profiles/serena-code-intel.yml",
+      "$HOME/dotfiles/scripts/lean-mcp-profiles/serena-code-intel.yml",
       "--enable-web-dashboard",
       "false"
     ]

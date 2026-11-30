@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# serena-mcp guard: lean-mcp protocol negotiation (offline stub) + adapter venv + lean surface verified live.
+# serena-mcp guard: lean-mcp protocol negotiation (offline stub), profile home
+# expansion (offline), adapter venv + lean surface verified live.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -152,6 +153,37 @@ if failures:
     sys.exit(1)
 print("lean-mcp negotiation: ok (modern probe refused, 2024-11-05 on both sides)")
 PY
+fi
+
+if [ "$fail" -eq 0 ]; then
+  # 2. Profile home expansion: ~, $HOME and ${HOME} in command/args/cwd/envFile, so a
+  #    shared profile names the home directory instead of /home/<user>.
+  tmp=$(mktemp -d)
+  mkdir -p "$tmp/home/bin" "$tmp/home/sub"
+  cat >"$tmp/home/bin/stub.mjs" <<'JS'
+import { appendFileSync } from "node:fs";
+appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(1), cwd: process.cwd() }) + "\n");
+JS
+  cat >"$tmp/profile.json" <<JSON
+{
+  "upstream": {
+    "command": "node",
+    "args": ["~/bin/stub.mjs", "\$HOME/one", "\${HOME}/two"],
+    "cwd": "~/sub",
+    "env": { "STUB_LOG": "$tmp/argv.log" }
+  }
+}
+JSON
+  HOME="$tmp/home" timeout 20 "$proxy" "$tmp/profile.json" >/dev/null 2>&1 || true
+  got=$(head -1 "$tmp/argv.log" 2>/dev/null || true)
+  want=$(printf '{"argv":["%s/bin/stub.mjs","%s/one","%s/two"],"cwd":"%s/sub"}' \
+    "$tmp/home" "$tmp/home" "$tmp/home" "$tmp/home")
+  rm -rf "$tmp"
+  [ "$got" = "$want" ] || {
+    echo "profile home expansion: got  $got"
+    echo "profile home expansion: want $want"
+    fail=1
+  }
 fi
 
 if [ "$fail" -eq 0 ]; then

@@ -20,6 +20,10 @@
 //   }
 // }
 //
+// command, args entries, cwd and envFile expand a leading `~`, `$HOME` and
+// `${HOME}`, so a profile stays machine-independent. cwd and envFile stay
+// relative to the profile file otherwise.
+//
 // Tool names must be unique across upstreams (pi-lens's pilens_* prefix and
 // serena's bare names don't collide). tools/list is merged; tools/call is
 // routed to the owning upstream via a registry built from tools/list.
@@ -30,11 +34,22 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve, dirname } from "node:path";
 
 const profilePath = resolve(process.argv[2] ?? "");
 const profileDir = dirname(profilePath);
 const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+
+const home = process.env.HOME || homedir();
+
+// Profiles are shared across machines, so a path in one may name the home
+// directory as `~`, `$HOME` or `${HOME}` instead of an absolute path.
+function expandHome(value) {
+	return typeof value === "string"
+		? value.replace(/^~(?=$|\/)/, home).replace(/\$\{HOME\}|\$HOME/g, home)
+		: value;
+}
 
 const compact = (text, max) => {
 	if (max === 0) return undefined;
@@ -138,9 +153,9 @@ function shapeResult(toolName, result, cfg) {
 function makeUpstream(name, spec, profileTools, profileResults) {
 	// shaping config lives per upstream in composite profiles, at profile level
 	// in single-upstream profiles; accept both.
-	const envFile = spec.envFile ? JSON.parse(readFileSync(resolve(profileDir, spec.envFile), "utf8")) : null;
-	const child = spawn(spec.command, spec.args ?? [], {
-		cwd: spec.cwd ? resolve(profileDir, spec.cwd) : process.cwd(),
+	const envFile = spec.envFile ? JSON.parse(readFileSync(resolve(profileDir, expandHome(spec.envFile)), "utf8")) : null;
+	const child = spawn(expandHome(spec.command), (spec.args ?? []).map(expandHome), {
+		cwd: spec.cwd ? resolve(profileDir, expandHome(spec.cwd)) : process.cwd(),
 		env: { ...process.env, ...(spec.env ?? {}), ...(envFile ?? {}) },
 		stdio: ["pipe", "pipe", "pipe"],
 	});

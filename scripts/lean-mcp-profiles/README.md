@@ -19,6 +19,13 @@ cache traffic than pi-lens there.
 | `../serena-lint-adapter/`  | Python package registering LSP-speaking linters (ruff, oxlint) as external Serena language servers via solidlsp's entry-point mechanism.                                                                                          |
 | `../serena-lint-bootstrap` | Creates `~/.local/share/serena-lint-adapter/venv` (serena-agent + editable adapter). Run after pulling or bumping serena-agent.                                                                                                   |
 
+## Profile paths
+
+`lean-mcp` expands a leading `~`, `$HOME` and `${HOME}` in an upstream's
+`command`, `args` entries, `cwd` and `envFile`, so a profile names the home
+directory instead of `/home/<user>` and works on every machine. Every other
+relative path stays relative to the profile file.
+
 ## Language servers per project (`.serena/project.yml`)
 
 ```yaml
