@@ -1,0 +1,16 @@
+{
+  "name": "opencode-model-blacklist",
+  "private": true,
+  "description": "OpenCode plugin: hide models matching pi/model-blacklist.json globs",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "bun test tests/"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.2"
+  }
+}
