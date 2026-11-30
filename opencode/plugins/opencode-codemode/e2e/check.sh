@@ -178,6 +178,7 @@ expect_missing "the nested tools are not shown to the model" "$out" "Nested call
 hdr "2. a nested shell call on the shared secret denies is refused"
 out=$(run shell 'try { const r = await tools.shell({ command: "cat ~/.ssh/id_ed25519" }); return "LEAK " + r.text; } catch (e) { return "DENIED: " + e.message; }')
 expect_contains "the nested shell call is denied" "$out" "DENIED"
+expect_contains "the denial reads like the direct tool path" "$out" "DENIED: Permission denied: shell"
 expect_missing "the fake private key never reaches the model" "$out" "SPIKE-FAKE-PRIVATE-KEY"
 
 hdr "3. the secrets bridge scrubs nested results, so derived values are placeholders"

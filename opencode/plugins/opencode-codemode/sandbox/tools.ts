@@ -280,6 +280,35 @@ function messageOf(error: unknown): string {
 	return String(error);
 }
 
+/**
+ * Core's permission denial, as the direct tool path shows it to the model
+ * (`Permission denied: <action>`). A tool handler that maps its failures to a
+ * generic message ("Unable to execute command: …") wraps the denial in its own
+ * `Tool.Error` (`{ message, error }`), so the denial has to be found in the
+ * wrapper chain or the script only sees the generic text.
+ */
+function permissionDenial(error: unknown): string | undefined {
+	let value = error;
+	for (let depth = 0; value !== null && typeof value === "object" && depth < 5; depth++) {
+		const candidate = value as {
+			_tag?: unknown;
+			permission?: unknown;
+			reason?: unknown;
+			error?: unknown;
+			cause?: unknown;
+		};
+		if (candidate._tag === "Permission.BlockedError") {
+			if (typeof candidate.reason === "string" && candidate.reason.length > 0)
+				return candidate.reason;
+			return typeof candidate.permission === "string"
+				? `Permission denied: ${candidate.permission}`
+				: "Permission denied";
+		}
+		value = candidate.error ?? candidate.cause;
+	}
+	return undefined;
+}
+
 export function createToolBridge(input: {
 	tools: readonly NestedTool[];
 	call: CallingToolContext;
@@ -393,7 +422,9 @@ export function createToolBridge(input: {
 			try {
 				rendered = renderResult((await tool.execute(decoded.value, context)) ?? {});
 			} catch (error) {
-				rendered = { text: messageOf(error) };
+				// A permission denial reads the same here as in the direct tool path, even when the
+				// tool replaced its own failure message with a generic one.
+				rendered = { text: permissionDenial(error) ?? messageOf(error) };
 				isError = true;
 			}
 

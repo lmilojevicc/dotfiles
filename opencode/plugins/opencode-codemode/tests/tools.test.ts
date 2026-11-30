@@ -177,6 +177,82 @@ describe("createToolBridge", () => {
 		expect(order).toEqual(["restore:shell", "scrub"]);
 	});
 
+	test("reports a permission denial the tool hid behind its own error message", async () => {
+		// Core's Tool.Error wrapper: `{ message, error }`, with the denial in `error`.
+		const denial = {
+			_tag: "Permission.BlockedError",
+			permission: "shell",
+			resources: ["*"],
+			rules: [],
+		};
+		const bridge = createToolBridge({
+			tools: [
+				tool({
+					id: "shell",
+					name: "shell",
+					execute: async () => {
+						throw Object.assign(new Error("Unable to execute command: cat ~/.ssh/id_ed25519"), {
+							error: denial,
+						});
+					},
+				}),
+			],
+			call,
+			options: { requireSecretsBridge: false },
+		});
+		expect(await bridge.call("shell", { command: "cat ~/.ssh/id_ed25519" })).toEqual({
+			text: "Permission denied: shell",
+			isError: true,
+		});
+	});
+
+	test("reports a nested permission denial, and the denial's own reason when it has one", async () => {
+		const denial = {
+			_tag: "Permission.BlockedError",
+			permission: "read",
+			reason: "Denied by the workspace policy",
+		};
+		const bridge = createToolBridge({
+			tools: [
+				tool({
+					id: "read",
+					name: "read",
+					execute: async () => {
+						throw { message: "File not found: secret", error: { message: "inner", error: denial } };
+					},
+				}),
+			],
+			call,
+			options: { requireSecretsBridge: false },
+		});
+		expect(await bridge.call("read", { path: "secret" })).toEqual({
+			text: "Denied by the workspace policy",
+			isError: true,
+		});
+	});
+
+	test("keeps a failure's own message when it is not a permission denial", async () => {
+		const bridge = createToolBridge({
+			tools: [
+				tool({
+					id: "shell",
+					name: "shell",
+					execute: async () => {
+						throw Object.assign(new Error("Unable to execute command: exit 1"), {
+							error: { _tag: "Shell.ExitError", code: 1 },
+						});
+					},
+				}),
+			],
+			call,
+			options: { requireSecretsBridge: false },
+		});
+		expect(await bridge.call("shell", { command: "exit 1" })).toEqual({
+			text: "Unable to execute command: exit 1",
+			isError: true,
+		});
+	});
+
 	test("fails closed when the secrets bridge is missing", async () => {
 		let ran = false;
 		const bridge = createToolBridge({
