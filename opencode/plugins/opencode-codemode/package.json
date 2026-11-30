@@ -1,0 +1,23 @@
+{
+  "name": "opencode-codemode",
+  "private": true,
+  "description": "OpenCode plugin: QuickJS (wasm) script sandbox in a worker thread, with a nested tool-call bridge",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./sandbox": "./sandbox/index.ts"
+  },
+  "scripts": {
+    "test": "bun test tests/",
+    "e2e": "bash e2e/check.sh"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.2",
+    "effect": "4.1.0",
+    "quickjs-wasi": "3.6.2"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4"
+  }
+}
