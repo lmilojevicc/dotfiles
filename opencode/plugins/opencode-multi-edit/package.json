@@ -1,0 +1,16 @@
+{
+  "name": "opencode-multi-edit",
+  "private": true,
+  "description": "OpenCode plugin: replaces the built-in edit tool with Pi-style multi-edit (all edits matched against the original file, atomic)",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "bun test tests/"
+  },
+  "dependencies": {
+    "diff": "8.0.2"
+  }
+}
