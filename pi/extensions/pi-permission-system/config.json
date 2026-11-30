@@ -1,10 +1,10 @@
 {
   "permissionReviewLog": false,
   "debugLog": false,
-  "yoloMode": true,
   "permission": {
     "*": "allow",
     "external_directory": "allow",
+    "bash": { "*": "allow" },
     "path": {
       "*": "allow",
 

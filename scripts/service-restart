@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# service-restart — restart running user launchd services whose definition or
+# binaries changed since the last run.
+#
+#   service-restart [--all] [--dry-run] [--quiet]
+#
+# Run automatically after `brew upgrade` (see the brew() wrapper in zsh/.zshrc),
+# and by hand after any update that swaps a service binary or rewrites its plist:
+#
+#   service-restart             restart only the services that changed
+#   service-restart --all       restart every running service
+#   service-restart --dry-run   print what would restart, change nothing
+#
+# Covers brew services (restarted through `brew services restart`) and
+# hand-written agents such as local.provider-bundle.cliproxyapi (bootout +
+# bootstrap, so the rewritten plist is read). The first run only records a
+# baseline. A service that is not running is never started: a deliberate stop
+# stays a stop.
+set -euo pipefail
+
+agents_dir=${SERVICE_RESTART_AGENTS_DIR:-"$HOME/Library/LaunchAgents"}
+state_dir=${SERVICE_RESTART_STATE_DIR:-"${XDG_STATE_HOME:-$HOME/.local/state}/service-restart"}
+state_file=$state_dir/state.tsv
+
+all=false
+dry_run=false
+quiet=false
+
+for arg in "$@"; do
+  case $arg in
+    --all) all=true ;;
+    --dry-run) dry_run=true ;;
+    --quiet) quiet=true ;;
+    -h | --help)
+      sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "service-restart: unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+jq_bin=$(command -v jq || true)
+[[ -n $jq_bin ]] || jq_bin=/opt/homebrew/bin/jq
+[[ -x $jq_bin ]] || {
+  echo "service-restart: jq not found" >&2
+  exit 1
+}
+
+log() { $quiet || printf '%s\n' "$*"; }
+err() { printf '%s\n' "$*" >&2; }
+
+label_of() {
+  plutil -extract Label raw -o - "$1" 2>/dev/null || basename "$1" .plist
+}
+
+argv_of() {
+  plutil -convert json -o - "$1" 2>/dev/null |
+    "$jq_bin" -r '((.ProgramArguments // []) + (if .Program then [.Program] else [] end))[]' 2>/dev/null || true
+}
+
+# Identity of a service: the plist bytes plus the resolved path and stat of
+# every file the plist points at. A brew upgrade moves the /opt/homebrew/opt
+# symlink, a bundle upgrade rewrites the plist and its versioned path, and an
+# in-place asset swap changes the mtime.
+signature() {
+  local plist=$1
+  {
+    plutil -convert xml1 -o - "$plist" 2>/dev/null | shasum -a 256 || true
+    argv_of "$plist" | while IFS= read -r arg; do
+      local path=$arg
+      [[ $arg == *=* ]] && path=${arg#*=}
+      [[ $path == /* ]] || continue
+      printf 'arg %s\n' "$arg"
+      [[ -e $path ]] || continue
+      printf 'real %s\n' "$(realpath "$path" 2>/dev/null || printf '%s' "$path")"
+      # Only regular files: a directory's mtime (HOME, TMPDIR) changes with
+      # unrelated churn and would restart the service on every run.
+      if [[ -f $path ]]; then
+        printf 'stat %s\n' "$(stat -f '%z:%m' "$path" 2>/dev/null || true)"
+      fi
+    done
+  } | shasum -a 256 | awk '{print $1}'
+}
+
+running() {
+  launchctl print "gui/$UID/$1" 2>/dev/null | grep -q 'state = running'
+}
+
+brew_services=$(
+  if command -v brew >/dev/null 2>&1; then
+    brew services list --json 2>/dev/null || echo '[]'
+  else
+    echo '[]'
+  fi
+)
+
+brew_service_name() {
+  printf '%s' "$brew_services" | "$jq_bin" -r --arg l "$1" '.[] | select(.service_name == $l) | .name' 2>/dev/null | head -1
+}
+
+restart() {
+  local label=$1 plist=$2 formula
+  formula=$(brew_service_name "$label")
+  if [[ -n $formula ]]; then
+    brew services restart "$formula"
+  else
+    relaunch "$label" "$plist"
+  fi
+}
+
+# launchd answers EIO while it is still tearing the old job down, so bootout has
+# to be followed by a wait for the label to disappear before bootstrap.
+relaunch() {
+  local label=$1 plist=$2 waited=0 attempt
+  launchctl bootout "gui/$UID/$label" || return 1
+  while launchctl print "gui/$UID/$label" >/dev/null 2>&1; do
+    ((waited < 50)) || return 1
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  for attempt in 1 2 3; do
+    launchctl bootstrap "gui/$UID" "$plist" && return 0
+    ((attempt < 3)) && sleep 0.2
+  done
+  return 1
+}
+
+prev_sig() {
+  [[ -f $state_file ]] || return 0
+  awk -F'\t' -v l="$1" '$1 == l { print $2; exit }' "$state_file"
+}
+
+if $dry_run; then
+  shopt -s nullglob
+  for plist in "$agents_dir"/*.plist; do
+    label=$(label_of "$plist")
+    prev=$(prev_sig "$label")
+    sig=$(signature "$plist")
+    running "$label" || continue
+    $all || [[ -n $prev && $prev != "$sig" ]] || continue
+    log "would restart $label"
+  done
+  exit 0
+fi
+
+mkdir -p "$state_dir"
+tmp=$(mktemp "$state_dir/.state.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+shopt -s nullglob
+restarted=0
+failed=0
+
+for plist in "$agents_dir"/*.plist; do
+  label=$(label_of "$plist")
+  sig=$(signature "$plist")
+  prev=$(prev_sig "$label")
+  new_sig=$sig
+
+  if running "$label" && { $all || [[ -n $prev && $prev != "$sig" ]]; }; then
+    if restart "$label" "$plist"; then
+      log "restarted $label"
+      restarted=$((restarted + 1))
+    else
+      err "service-restart: failed to restart $label"
+      failed=$((failed + 1))
+      # Keep the old signature so the next run tries again.
+      [[ -n $prev ]] && new_sig=$prev
+    fi
+  fi
+
+  printf '%s\t%s\n' "$label" "$new_sig" >>"$tmp"
+done
+
+sort -o "$tmp" "$tmp"
+mv "$tmp" "$state_file"
+trap - EXIT
+
+((failed == 0)) || exit 1
