@@ -1,0 +1,16 @@
+{
+  "name": "opencode-secrets",
+  "private": true,
+  "description": "OpenCode plugin: secret firewall — placeholders in the model's context, real values at tool time",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "bash tests/run.sh"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5"
+  }
+}

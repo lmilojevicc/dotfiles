@@ -52,13 +52,13 @@ you need PEM placeholders to restore later.
   reload. Learned values require ≥8 characters; explicit registry/learned
   values require ≥6.
 - **URL passwords** (`scheme://user:pass@host`) must be credential-shaped
-  (mixed case, or containing a credential symbol) in *both* the capture path
+  (mixed case, or containing a credential symbol) in _both_ the capture path
   and the span-hash path — example URLs like
   `postgres://user:postgres@localhost` with plain-word passwords are left
   alone.
 - **evictContradicted**: when a credential-named variable is later shown
   holding an obviously code-shaped value (dotted reference like
-  `process.env.FOO`, JS literal, punctuated code) and *that exact value* was
+  `process.env.FOO`, JS literal, punctuated code) and _that exact value_ was
   previously auto-captured, it is un-learned and removed from the learned
   file. Registered registry values are never evicted. A bare echo like
   `MY_API_KEY=process.env.MY_API_KEY` does not evict a previously captured
@@ -97,6 +97,10 @@ round-trip byte-identical.
 
 ## Other behavior
 
+- **Array elements**: strings that sit directly inside an array are scrubbed and
+  restored like object values, so a line-oriented result (`{ lines: ["…"] }`)
+  keeps only placeholders and an array of placeholders in a tool input is
+  resolved back to the real values before the tool runs.
 - **System prompt note**: a one-line note that secrets appear as
   `$$FRIENDLY_12CHARS$$` placeholders and are resolved when tools run is
   appended idempotently to the outgoing system prompt
