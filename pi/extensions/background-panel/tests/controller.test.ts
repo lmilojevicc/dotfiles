@@ -243,7 +243,7 @@ function setup(
 		publish: (jobs: BackgroundJob[], tab: BackgroundJobsTab = shellTab) =>
 			events.emit(BACKGROUND_JOBS_SNAPSHOT_EVENT, {
 				version: BACKGROUND_JOBS_PROTOCOL_VERSION,
-				source: "bash-improved",
+				source: "bash-enhanced",
 				tab,
 				jobs,
 			}),
@@ -300,7 +300,7 @@ describe("background panel snapshots", () => {
 		const { events, controller, fake, registry } = setup();
 		events.emit(BACKGROUND_JOBS_SNAPSHOT_EVENT, {
 			version: 1,
-			source: "bash-improved",
+			source: "bash-enhanced",
 			tab: shellTab,
 			jobs: [running],
 		});
@@ -308,7 +308,7 @@ describe("background panel snapshots", () => {
 		controller.startSession(fake.ctx);
 		events.emit(BACKGROUND_JOBS_SNAPSHOT_EVENT, {
 			version: 1,
-			source: "bash-improved",
+			source: "bash-enhanced",
 			tab: shellTab,
 			jobs: [running],
 		});
@@ -316,7 +316,7 @@ describe("background panel snapshots", () => {
 		// The last job ends: the count line clears.
 		events.emit(BACKGROUND_JOBS_SNAPSHOT_EVENT, {
 			version: 1,
-			source: "bash-improved",
+			source: "bash-enhanced",
 			tab: shellTab,
 			jobs: [{ ...running, status: "done", endedAt: 1 }],
 		});
@@ -324,7 +324,7 @@ describe("background panel snapshots", () => {
 		// An empty snapshot removes the source entirely.
 		events.emit(BACKGROUND_JOBS_SNAPSHOT_EVENT, {
 			version: 1,
-			source: "bash-improved",
+			source: "bash-enhanced",
 			tab: shellTab,
 			jobs: [],
 		});
@@ -419,7 +419,7 @@ describe("background panel key handling", () => {
 		fake.setEditorText("");
 		events.emit(BACKGROUND_JOBS_SNAPSHOT_EVENT, {
 			version: BACKGROUND_JOBS_PROTOCOL_VERSION,
-			source: "bash-improved",
+			source: "bash-enhanced",
 			remove: true,
 		});
 		assert.equal(fake.press("\x1b[B"), false);
@@ -483,7 +483,7 @@ describe("background panel actions", () => {
 		const request = events.emitted.find(
 			({ channel }: { channel: string }) => channel === BACKGROUND_JOBS_ACTION_EVENT,
 		)?.data as { source: string; jobId: string; action: string };
-		assert.equal(request?.source, "bash-improved");
+		assert.equal(request?.source, "bash-enhanced");
 		assert.equal(request?.jobId, "1");
 		assert.equal(request?.action, "stop");
 		reply({ ok: true });

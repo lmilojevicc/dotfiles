@@ -1,6 +1,8 @@
 /**
- * The `tasks` command the model types into bash to manage background tasks. The extension answers it
- * itself, inside its bash tool, so it shows as an ordinary bash command in Pi and in BB.
+ * The grammar of `tasks`, the background-task control surface, with two entrances: the `tasks`
+ * tool (schema-validated) and the `tasks` command typed into bash, which the extension answers
+ * itself so it shows as an ordinary bash command in Pi and in BB. Both share one parser, so a
+ * model trained on either surface gets the same answers.
  */
 
 /** Default and longest wait of `tasks wait`, in seconds. */
@@ -9,13 +11,14 @@ export const MAX_WAIT_SECONDS = 600;
 
 export type Control =
 	| { verb: "list" }
-	| { verb: "output" | "stop"; id: string }
+	| { verb: "output" | "stop" | "peek"; id: string }
 	| { verb: "wait"; id: string; timeout: number }
 	| { verb: "usage"; error?: string };
 
 export const USAGE = [
 	"usage: tasks                              list background tasks",
 	"       tasks output <id>                  what it printed since you last saw its output",
+	"       tasks peek <id>                    its recent output, without marking it read",
 	`       tasks wait <id> [--timeout <secs>]  wait for it to exit (default ${DEFAULT_WAIT_SECONDS}s, at most ${MAX_WAIT_SECONDS}s)`,
 	"       tasks stop <id>                    stop it (SIGTERM, then SIGKILL after 2s)",
 ].join("\n");
@@ -42,9 +45,9 @@ export function parseControl(command: string): Control | undefined {
 	if (verb === "list")
 		return words.length === 0
 			? { verb }
-			: { verb: "usage", error: `tasks list takes no arguments` };
+			: { verb: "usage", error: "tasks list takes no arguments" };
 	if (verb === "help" || verb === "--help" || verb === "-h") return { verb: "usage" };
-	if (verb !== "output" && verb !== "wait" && verb !== "stop")
+	if (verb !== "output" && verb !== "wait" && verb !== "stop" && verb !== "peek")
 		return { verb: "usage", error: `tasks: unknown command ${verb}` };
 
 	let id: string | undefined;
@@ -81,6 +84,47 @@ export function startsWithCompoundTasks(command: string): boolean {
 	return /^tasks(\s|$)/.test(line) && COMPOUND.test(line);
 }
 
+/**
+ * The `tasks` tool's arguments as a Control, tolerating the shapes models send: verbs under
+ * `verb` or `action`, an id as number or any of its spellings, a wait timeout in seconds, and —
+ * from models that put the whole invocation in one field — a `command` string parsed by the same
+ * grammar as the bash command.
+ */
+export function toolControl(input: Record<string, unknown>): Control {
+	const command = input.command ?? input.cmd;
+	if (typeof command === "string" && command.trim()) {
+		const line = command.trim().replace(/^tasks\s+/i, "");
+		const parsed = parseControl(`tasks ${line}`);
+		if (parsed && parsed.verb !== "usage") return parsed;
+		return { verb: "usage", error: `tasks: ${command.trim()} is not a tasks call` };
+	}
+	let verb = input.verb ?? input.action ?? input.operation;
+	if (typeof verb === "string") verb = verb.trim().toLowerCase();
+	if (verb === undefined || verb === "") verb = input.id === undefined ? "list" : "output";
+	if (verb === "kill") verb = "stop";
+	if (verb === "ls") verb = "list";
+	if (verb === "read" || verb === "show") verb = "output";
+	if (verb === "list") return { verb: "list" };
+	if (verb === "usage" || verb === "help") return { verb: "usage" };
+	if (verb !== "output" && verb !== "wait" && verb !== "stop" && verb !== "peek")
+		return { verb: "usage", error: `tasks: unknown command ${String(verb)}` };
+	const rawId = input.id ?? input.task ?? input.task_id;
+	const id = taskId(rawId);
+	if (id === undefined) return { verb: "usage", error: `tasks ${verb} needs a task id` };
+	if (verb !== "wait") return { verb, id: String(rawId) };
+	const rawTimeout = input.timeout ?? input.wait_timeout;
+	const timeout = Number(rawTimeout);
+	if (rawTimeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0)) {
+		const shown = JSON.stringify(rawTimeout) ?? "an unusable value";
+		return { verb: "usage", error: `tasks wait: bad timeout ${shown}` };
+	}
+	return {
+		verb: "wait",
+		id: String(rawId),
+		timeout: Math.min(timeout || DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS),
+	};
+}
+
 /** A task id as models write it: `3`, `%3`, `#3` or `task-3`. */
 export function taskId(value: unknown): number | undefined {
 	if (typeof value === "number") return Number.isInteger(value) && value > 0 ? value : undefined;
@@ -91,6 +135,6 @@ export function taskId(value: unknown): number | undefined {
 
 /** Stand-in for `tasks` on the shell's PATH, reached only when `tasks` is part of a larger command. */
 export const SHIM = `#!/bin/sh
-echo "tasks: run it as a bash command of its own, such as \\\`tasks output 3\\\`; it does not work in pipelines, scripts or after other commands." >&2
+echo "tasks: run the tasks tool, or the tasks command on its own (such as \\\`tasks output 3\\\`); it does not work in pipelines, scripts or after other commands." >&2
 exit 2
 `;

@@ -1,7 +1,7 @@
 /**
- * End to end through a real Pi session in TUI mode with bash-improved loaded: the faux model starts a
+ * End to end through a real Pi session in TUI mode with bash-enhanced loaded: the faux model starts a
  * background command, the status counts it (setStatus count line), ↓ opens the panel on the Shell
- * tab, Enter shows the output and Ctrl+D kills it. bash-improved publishes over the
+ * tab, Enter shows the output and Ctrl+D kills it. bash-enhanced publishes over the
  * `background-jobs:v1` events, so the whole protocol path runs.
  */
 import assert from "node:assert/strict";
@@ -17,7 +17,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import bashImproved from "../../bash-improved/index.ts";
+import bashImproved from "../../bash-enhanced/index.ts";
 import backgroundPanel, { STATUS_KEY } from "../index.ts";
 
 process.env.PI_BASH_WAIT_SECONDS ??= "1";

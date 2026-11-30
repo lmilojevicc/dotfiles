@@ -13,7 +13,7 @@ const CAPABILITY_EVENT = "background-jobs:v1:capability";
 const SNAPSHOT_EVENT = "background-jobs:v1:snapshot";
 const ACTION_EVENT = "background-jobs:v1:action";
 const REPLY_EVENT = "background-jobs:v1:action-reply";
-const SOURCE = "bash-improved";
+const SOURCE = "bash-enhanced";
 const TAB = { id: "shell", label: "Shell", noun: ["shell", "shells"], order: 20 };
 // The protocol's bounds: titles and headings up to 512 code units, output up to 256 KiB, 200 jobs.
 const MAX_TEXT = 512;

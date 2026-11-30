@@ -22,7 +22,7 @@ describe("background-jobs message validation", () => {
 	it("accepts a well-formed snapshot", () => {
 		const message = backgroundJobsMessage({
 			version: BACKGROUND_JOBS_PROTOCOL_VERSION,
-			source: "bash-improved",
+			source: "bash-enhanced",
 			tab,
 			jobs: [
 				{
@@ -38,7 +38,7 @@ describe("background-jobs message validation", () => {
 		});
 		assert.deepEqual(message, {
 			version: 1,
-			source: "bash-improved",
+			source: "bash-enhanced",
 			tab,
 			jobs: [
 				{
@@ -60,19 +60,19 @@ describe("background-jobs message validation", () => {
 		assert.deepEqual(
 			backgroundJobsMessage({
 				version: BACKGROUND_JOBS_PROTOCOL_VERSION,
-				source: "bash-improved",
+				source: "bash-enhanced",
 				remove: true,
 			}),
-			{ version: 1, source: "bash-improved", remove: true },
+			{ version: 1, source: "bash-enhanced", remove: true },
 		);
 		assert.deepEqual(
 			backgroundJobsMessage({
 				version: BACKGROUND_JOBS_PROTOCOL_VERSION,
-				source: "bash-improved",
+				source: "bash-enhanced",
 				tab,
 				jobs: [],
 			}),
-			{ version: 1, source: "bash-improved", tab, jobs: [] },
+			{ version: 1, source: "bash-enhanced", tab, jobs: [] },
 		);
 	});
 

@@ -186,7 +186,7 @@
         "bash": true
       },
       "compatibleToolSources": {
-        "bash": ["bash-improved"]
+        "bash": ["bash-enhanced"]
       },
       "customToolOverrides": {},
       "readOutputMode": "hidden",

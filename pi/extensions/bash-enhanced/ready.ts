@@ -85,6 +85,39 @@ export function parseReady(value: unknown): ReadySpec | string | undefined {
 	};
 }
 
+/**
+ * The `notify` pattern the model asked for: output lines matching it are reported while the task
+ * runs. Undefined when it named none, or an error message. Placeholder values count as unset.
+ */
+export function parseNotify(value: unknown): RegExp | string | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value === "object" && !Array.isArray(value)) {
+		const input = value as Record<string, unknown>;
+		value = input.pattern ?? input.log ?? input.regex;
+		if (value === undefined || value === null) return undefined;
+	}
+	// Some tool-call layers serialize an object they were given as a JSON string.
+	if (typeof value === "string" && value.trim().startsWith("{")) {
+		try {
+			const parsed: unknown = JSON.parse(value);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				const input = parsed as Record<string, unknown>;
+				value = input.pattern ?? input.log ?? input.regex ?? value;
+			}
+		} catch {
+			// Not JSON: a regular expression that happens to start with `{` compiles below.
+		}
+	}
+	if (typeof value !== "string") return "notify must be a regular expression as a string";
+	const pattern = value.trim();
+	if (!pattern) return undefined;
+	try {
+		return new RegExp(pattern);
+	} catch (error) {
+		return `notify is not a valid regular expression: ${(error as Error).message}`;
+	}
+}
+
 /** What the readiness condition is, for messages: `port 3000`, `the log matching /ready/`. */
 export function describeReady(spec: ReadySpec): string {
 	const parts: string[] = [];

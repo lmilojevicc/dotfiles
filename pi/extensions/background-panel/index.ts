@@ -5,7 +5,7 @@
  * the editor's place (Subagents, Shell, Terminals); Enter shows a job's output in an overlay or
  * attaches to a terminal, Ctrl+D stops a job.
  *
- * Extensions list their work with the background-jobs v1 protocol (protocol.ts); bash-improved does.
+ * Extensions list their work with the background-jobs v1 protocol (protocol.ts); bash-enhanced does.
  * For packages that do not, bridges read pi-subagents (over its RPC) and pi-interactive-shell (from
  * its session manager on globalThis). This file is wiring only: lifecycle in controller.ts, config
  * in config.ts, rendering in panel.ts/output-view.ts, data in registry.ts/protocol.ts.

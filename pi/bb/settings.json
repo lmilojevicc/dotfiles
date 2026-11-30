@@ -29,7 +29,7 @@
   "treeFilterMode": "no-tools",
   "extensions": [
     "~/.pi/agent/extensions/auto-compact",
-    "~/.pi/agent/extensions/bash-improved",
+    "~/.pi/agent/extensions/bash-enhanced",
     "~/.pi/agent/extensions/cliproxyapi-models",
     "~/.pi/agent/extensions/model-blacklist",
     "~/.pi/agent/extensions/model-instructions",

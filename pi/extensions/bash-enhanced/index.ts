@@ -1,9 +1,14 @@
 /**
- * bash-improved: Pi's own bash tool, with Claude Code's background tasks. A command started with
- * `run_in_background`, or still running after a short wait, keeps running as a background task; the
- * model gets its output so far, keeps working, and gets a message when the task exits. The model
- * manages tasks with the `tasks` command in bash itself (answered by this extension, so it shows as an
- * ordinary bash command everywhere), and the user with `/tasks`.
+ * bash-enhanced: Pi's own bash tool, with background tasks as a first-class surface. A command
+ * started with `run_in_background`, or still running after a short wait, keeps running as a
+ * numbered background task; the model gets its output so far, keeps working, and gets a message
+ * when the task exits. The model manages tasks with the `tasks` tool (schema-validated), and —
+ * for models trained elsewhere — with the `tasks` command typed into bash, which the extension
+ * answers itself so it shows as an ordinary bash command everywhere. The user manages them with
+ * `/tasks`.
+ *
+ * Everything the model reads about tasks flows through one channel ([`events.ts`](events.ts)):
+ * exit messages, batched, and the output lines a `notify` pattern matched while a task ran.
  */
 import {
 	chmodSync,
@@ -19,6 +24,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { StringEnum } from "@earendil-works/pi-ai";
 import {
 	type AgentToolResult,
 	type BashOperations,
@@ -32,32 +38,39 @@ import {
 import { Box, Text } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import {
+	DEFAULT_WAIT_SECONDS,
+	MAX_WAIT_SECONDS,
 	type Control,
 	parseControl,
 	SHIM,
 	startsWithCompoundTasks,
 	taskId,
+	toolControl,
 	USAGE,
 } from "./control.ts";
 import {
 	backgroundNotice,
-	batchReport,
+	benignExit1Note,
 	cleanOutput,
 	endReport,
 	endSummary,
 	failed,
 	formatDuration,
+	headExcerpt,
 	leadingSleepSeconds,
 	listTasks,
 	MIN_REFUSED_SLEEP_SECONDS,
+	peekReport,
 	progressReport,
 	quote,
 	status,
 	title,
 } from "./format.ts";
+import { type BatchDetails, type TaskDetails, taskDetails, TaskMessages } from "./events.ts";
 import {
 	DEFAULT_READY_SECONDS,
 	describeReady,
+	parseNotify,
 	parseReady,
 	type ReadyOutcome,
 	type ReadySpec,
@@ -72,13 +85,15 @@ function secondsFromEnv(name: string, fallback: number): number {
 }
 
 /** How long a command may hold the agent before it moves to the background. */
-const WAIT_SECONDS = secondsFromEnv("PI_BASH_WAIT_SECONDS", 10);
+const WAIT_SECONDS = secondsFromEnv("PI_BASH_WAIT_SECONDS", 60);
 /** `run_in_background` still waits this long, so a command that fails at once reports it inline. */
 const START_CHECK_MS = 1000;
 /** A timeout at most this much past the wait keeps the command in the foreground until it ends or is killed. */
 const SHORT_TIMEOUT_SLACK_SECONDS = 5;
-/** Tasks that end within this long of the first one are reported in one message. */
-const BATCH_MS = 500;
+/** At most this many tasks run at once; a command beyond that is refused. */
+const MAX_RUNNING_TASKS = secondsFromEnv("PI_BASH_MAX_TASKS", 100);
+/** First bytes of a command's output, kept to show with a failing result that was truncated to its end. */
+const HEAD_CAPTURE_BYTES = 4096;
 
 /**
  * Commands run without a terminal; keep the ones that would open an editor, pager or prompt from
@@ -121,7 +136,7 @@ const NON_INTERACTIVE_ENV = {
 };
 
 const MESSAGE_TYPE = "background-task";
-const TABLES = Symbol.for("pi.bash-improved.tables");
+const TABLES = Symbol.for("pi.bash-enhanced.tables");
 /** Where every Pi keeps its task directories; BB's pi-tasks plugin reads them. */
 export const TASKS_ROOT = process.env.PI_BASH_TASKS_DIR || join(tmpdir(), "pi-bash-tasks");
 /** In a task directory: the tasks for other programs to read, and their stop requests (`stop-<id>`). */
@@ -133,43 +148,6 @@ function tables(): Map<string, TaskTable> {
 	const shared = globalThis as { [TABLES]?: Map<string, TaskTable> };
 	shared[TABLES] ??= new Map();
 	return shared[TABLES];
-}
-
-interface TaskDetails {
-	id: number;
-	label: string;
-	description: string | undefined;
-	pid: number | undefined;
-	logPath: string;
-	reason: Task["reason"];
-	status: ReturnType<typeof status>;
-	failed: boolean;
-	exitCode: number | null;
-	signal: string | null;
-	startedAt: number;
-	endedAt: number | null;
-}
-
-function taskDetails(task: Task): TaskDetails {
-	return {
-		id: task.id,
-		label: task.label,
-		description: task.description,
-		pid: task.pid,
-		logPath: task.logPath,
-		reason: task.reason,
-		status: status(task),
-		failed: failed(task),
-		exitCode: task.exitCode,
-		signal: task.exitSignal,
-		startedAt: task.startedAt,
-		endedAt: task.endedAt ?? null,
-	};
-}
-
-interface BatchDetails {
-	tasks: TaskDetails[];
-	failed: boolean;
 }
 
 function textResult(text: string, isError = false): AgentToolResult<undefined> {
@@ -207,6 +185,7 @@ export default function bashImproved(pi: ExtensionAPI): void {
 	if (process.platform === "win32") return;
 
 	const base = createBashToolDefinition(process.cwd());
+	const messages = new TaskMessages(pi, MESSAGE_TYPE);
 	const bashParameters = Type.Object({
 		command: Type.String({ description: "Bash command to execute" }),
 		timeout: Type.Optional(
@@ -258,8 +237,32 @@ export default function bashImproved(pi: ExtensionAPI): void {
 				},
 			),
 		),
+		notify: Type.Optional(
+			Type.String({
+				description:
+					"Regular expression: while the command runs as a background task, output lines matching it are sent to you as messages as they appear (batched). Implies run_in_background. Use it to learn of errors or readiness without polling; too many matches are muted.",
+			}),
+		),
 	});
 	type BashParams = Static<typeof bashParameters>;
+
+	const tasksParameters = Type.Object({
+		verb: Type.Optional(
+			StringEnum(["list", "output", "peek", "wait", "stop"] as const, {
+				description: "What to do with the task; without an id, the default is list",
+			}),
+		),
+		id: Type.Optional(
+			Type.Union([Type.Number(), Type.String()], {
+				description: "Background task id, such as 3 (task ids come from bash results and messages)",
+			}),
+		),
+		timeout: Type.Optional(
+			Type.Number({
+				description: `Seconds a wait waits for the exit (default ${DEFAULT_WAIT_SECONDS}s, at most ${MAX_WAIT_SECONDS}s)`,
+			}),
+		),
+	});
 
 	interface State {
 		id: string;
@@ -281,6 +284,7 @@ export default function bashImproved(pi: ExtensionAPI): void {
 
 	function attach(ctx: ExtensionContext): State {
 		const id = ctx.sessionManager.getSessionId();
+		messages.bind(ctx);
 		if (state?.id === id) {
 			state.ctx = ctx;
 			return state;
@@ -318,42 +322,8 @@ export default function bashImproved(pi: ExtensionAPI): void {
 			binDir,
 		};
 		state.watcher = watchStopRequests(state);
-		table.bind({ ended: notify, changed });
+		table.bind({ ended: (task) => messages.ended(task), changed });
 		return state;
-	}
-
-	/** Ended tasks waiting to be reported together, and the timer that reports them. */
-	let pending: Task[] = [];
-	let flushTimer: NodeJS.Timeout | undefined;
-
-	/**
-	 * A task ended that the model did not wait for or stop: tell it, steering a running turn or
-	 * starting one. Tasks that end close together (a fan-out of builds) share one message.
-	 */
-	function notify(task: Task): void {
-		if (task.reported || pending.includes(task)) return;
-		pending.push(task);
-		flushTimer ??= setTimeout(flush, BATCH_MS);
-	}
-
-	function flush(): void {
-		clearTimeout(flushTimer);
-		flushTimer = undefined;
-		// A task the model read to its end (or waited for) in the meantime needs no message.
-		const ended = pending.splice(0).filter((task) => !task.reported);
-		if (ended.length === 0) return;
-		for (const task of ended) task.reported = true;
-		const ctx = state?.ctx;
-		// After a print or JSON run has finished, no one would read a new turn.
-		if ((ctx?.mode === "print" || ctx?.mode === "json") && ctx.isIdle()) return;
-		const details: TaskDetails | BatchDetails =
-			ended.length === 1
-				? taskDetails(ended[0])
-				: { tasks: ended.map(taskDetails), failed: ended.some(failed) };
-		pi.sendMessage(
-			{ customType: MESSAGE_TYPE, content: batchReport(ended), display: true, details },
-			{ triggerTurn: true },
-		);
 	}
 
 	function changed(): void {
@@ -436,11 +406,13 @@ export default function bashImproved(pi: ExtensionAPI): void {
 			mode: string;
 			interrupted: boolean;
 			ready?: { spec: ReadySpec; outcome: ReadyOutcome };
+			benign?: string;
 		},
 	): AgentToolResult<T> {
 		const { task, ready } = notes;
 		const lines: string[] = [];
 		if (ready) lines.push(readyNote(ready.spec, ready.outcome, task));
+		if (notes.benign) lines.push(notes.benign);
 		if (task?.running)
 			lines.push(
 				backgroundNotice(
@@ -459,7 +431,28 @@ export default function bashImproved(pi: ExtensionAPI): void {
 		const notice = status ? `${lines.join("\n")}\n\n${status[1]}` : lines.join("\n");
 		const structured = result.structuredContent;
 		const extra = {
-			...(task?.running ? { task_id: String(task.id), running: true } : {}),
+			...(task?.running
+				? {
+						task_id: String(task.id),
+						running: true,
+						exit_code: null,
+						pid: task.pid,
+						log_path: task.logPath,
+					}
+				: {}),
+			...(task && !task.running
+				? {
+						task_id: String(task.id),
+						running: false,
+						pid: task.pid,
+						log_path: task.logPath,
+						...(task.exitSignal ? { signal: task.exitSignal } : {}),
+						...(task.end === "timeout" || task.end === "stopped" || task.end === "shutdown"
+							? { killed: true }
+							: {}),
+						...(task.end === "timeout" ? { timed_out: true } : {}),
+					}
+				: {}),
 			...(ready ? { ready: ready.outcome.kind === "ready" } : {}),
 		};
 		return {
@@ -491,6 +484,36 @@ export default function bashImproved(pi: ExtensionAPI): void {
 			missing.push(`port ${spec.port} does not accept connections`);
 		if (spec.log && !outcome.logMatched) missing.push(`no output line matches ${spec.log}`);
 		return `NOT ready after ${spec.timeoutSeconds}s: ${missing.join(" and ")}. It keeps running.`;
+	}
+
+	/** Prepend the beginning of the output to a failing result whose shown part is only its end. */
+	function withHead(
+		result: AgentToolResult<undefined>,
+		head: Buffer,
+		/** The first line of the output the result already shows, so the excerpt never repeats it. */
+		firstShownLine: number | undefined,
+	): AgentToolResult<undefined> {
+		if (firstShownLine === undefined || firstShownLine <= 1) return result;
+		const excerpt = headExcerpt(head, Math.min(20, firstShownLine - 1));
+		if (!excerpt) return result;
+		const omitted = firstShownLine - 1 - excerpt.split("\n").length;
+		const headBlock = [
+			"Beginning of the output:",
+			excerpt,
+			...(omitted > 0
+				? [`[... ${omitted} more lines are in the full output; its end follows ...]`]
+				: []),
+		].join("\n");
+		const text = result.content.find((part) => part.type === "text")?.text ?? "";
+		const status = /\n*(Command exited with code \d+)$/.exec(text);
+		const body = status ? text.slice(0, status.index) : text;
+		const shown = body === "(no output)" ? "" : body.trimEnd();
+		return {
+			...result,
+			content: [
+				{ type: "text", text: [headBlock, shown, status?.[1]].filter(Boolean).join("\n\n") },
+			],
+		};
 	}
 
 	/**
@@ -541,7 +564,7 @@ export default function bashImproved(pi: ExtensionAPI): void {
 		return `Stopped task ${task.id} ${title(task)}.`;
 	}
 
-	/** Answer a `tasks` command: its output and exit status, as if a program had printed them. */
+	/** Answer a `tasks` call, from the tool or from the bash command: its text and exit status. */
 	async function runControl(
 		table: TaskTable,
 		control: Control,
@@ -561,6 +584,11 @@ export default function bashImproved(pi: ExtensionAPI): void {
 				exitCode: 1,
 			};
 		if (control.verb === "stop") return { text: await stop(task), exitCode: 0 };
+		if (control.verb === "peek") {
+			// Looking at an ended task's report counts as reading it: no exit message follows.
+			if (!task.running) task.reported = true;
+			return { text: task.running ? peekReport(task) : endReport(task), exitCode: 0 };
+		}
 		if (control.verb === "wait" && task.running) {
 			const interrupted = await waitFor(task, control.timeout, signal, interrupt);
 			if (task.running && interrupted) {
@@ -587,11 +615,14 @@ export default function bashImproved(pi: ExtensionAPI): void {
 
 	pi.registerTool({
 		...base,
-		description: `${base.description.replace(/\s*Optionally provide a timeout in seconds\.\s*$/, "")} A command still running after ${WAIT_SECONDS}s is not killed: it keeps running as a background task, you get its output so far, and you get a message when it exits (unless you waited for it or stopped it). run_in_background: true starts it in the background right away; ready: {port} or {log} also waits until a server is ready. A message from the user moves a waiting command to the background early. A command that starts by sleeping ${MIN_REFUSED_SLEEP_SECONDS}s or more (\`sleep 30 && …\`) is not run: tasks report back on their own. Manage background tasks with the \`tasks\` command, run on its own: \`tasks\` lists them, \`tasks output <id>\` shows new output, \`tasks wait <id> [--timeout <secs>]\` waits for one to exit, \`tasks stop <id>\` stops one. Optionally provide a timeout in seconds to kill the command, also once it runs in the background.`,
+		description: `${base.description.replace(/\s*Optionally provide a timeout in seconds\.\s*$/, "")} A command still running after ${WAIT_SECONDS}s is not killed: it keeps running as a background task, you get its output so far, and you get a message when it exits (unless you waited for it or stopped it). run_in_background: true starts it in the background right away; ready: {port} or {log} also waits until a server is ready. notify: <regex> (implies run_in_background) sends output lines matching a regular expression as messages while the task runs, so a failing watcher or a ready server reaches you without polling. A message from the user moves a waiting command to the background early. A command that starts by sleeping ${MIN_REFUSED_SLEEP_SECONDS}s or more (\`sleep 30 && …\`) is not run: tasks report back on their own. Manage background tasks with the \`tasks\` tool, or with the \`tasks\` command run on its own: \`tasks\` lists them, \`tasks output <id>\` shows new output, \`tasks peek <id>\` its recent output without marking it read, \`tasks wait <id> [--timeout <secs>]\` waits for one to exit, \`tasks stop <id>\` stops one. Optionally provide a timeout in seconds to kill the command, also once it runs in the background.`,
 		promptGuidelines: [
 			`A bash command still running after ${WAIT_SECONDS}s keeps running as a numbered background task and you get its output so far; when it exits you get a message with its result, unless you already waited for it or stopped it. Start servers, watchers and long builds with run_in_background: true, and give long commands a short description.`,
-			"Don't sleep or poll to wait for a background task; keep working on something else, and the exit message comes on its own. Run `tasks output <id>` to see what a task printed since you last saw its output, `tasks wait <id>` when your next step needs its result, `tasks stop <id>` to stop it, and `tasks` to list them all. `tasks` only works as a bash command of its own, not in a pipeline. End your turn with tasks still running only when they should outlive it, like a server the user wants left up.",
+			"Don't sleep or poll to wait for a background task; keep working on something else, and the exit message comes on its own. Check on one with the tasks tool: `tasks output <id>` reads its new output, `tasks peek <id>` looks without marking it read, `tasks wait <id>` waits for one, `tasks stop <id>` stops one, `tasks` lists them. (The same verbs work typed into bash as a command of their own, but not in pipelines.) End your turn with tasks still running only when they should outlive it, like a server the user wants left up.",
 			'Start a server with `ready`, such as `ready: {port: 3000}` or `ready: {log: "Listening on"}`: the call returns once it is ready, exits, or the readiness timeout runs out, so you need no curl loop.',
+			'Watch a running task with notify instead of polling: `notify: "ERROR|listening on"` sends matching output lines as messages while it runs.',
+			"Don't cut output short out of habit (`… | head -50`): the tool truncates long output itself, saves the full output to a file it names, and the end of the output is usually what matters.",
+			"Pass multi-line text to a command as a single-quoted string, not through a heredoc or `$(…)`.",
 			"Use `cwd` to run a command in another directory instead of `cd dir && …`.",
 			"Run a check as it is: don't append `; echo $?`, `|| true` or similar, because a task reports its own exit status and that would hide a failure.",
 			...(base.promptGuidelines ?? []),
@@ -599,6 +630,9 @@ export default function bashImproved(pi: ExtensionAPI): void {
 		parameters: bashParameters,
 		outputSchema: Type.Object({
 			...(base.outputSchema as ReturnType<typeof Type.Object>).properties,
+			exit_code: Type.Union([Type.Number(), Type.Null()], {
+				description: "Exit code of the command; null while it is still running in the background",
+			}),
 			task_id: Type.Optional(
 				Type.String({ description: "ID of the background task the command now runs as" }),
 			),
@@ -608,6 +642,19 @@ export default function bashImproved(pi: ExtensionAPI): void {
 			ready: Type.Optional(
 				Type.Boolean({ description: "The readiness condition held before the call returned" }),
 			),
+			signal: Type.Optional(
+				Type.String({ description: "Signal that ended the command, when one did" }),
+			),
+			killed: Type.Optional(
+				Type.Boolean({
+					description: "True when the task was stopped, timed out or killed at shutdown",
+				}),
+			),
+			timed_out: Type.Optional(
+				Type.Boolean({ description: "True when the task was killed by its timeout" }),
+			),
+			pid: Type.Optional(Type.Number({ description: "Process id of the task's process group" })),
+			log_path: Type.Optional(Type.String({ description: "Path of the task's output log" })),
 		}),
 		// Models trained on other agents name the flag differently or send strings.
 		prepareArguments(args: unknown): BashParams {
@@ -650,6 +697,11 @@ export default function bashImproved(pi: ExtensionAPI): void {
 				for (const key of ["host", "log"]) if (ready[key] === null) delete ready[key];
 				input.ready = ready;
 			}
+			if (input.notify === null || input.notify === "") delete input.notify;
+			else if (input.notify && typeof input.notify === "object" && !Array.isArray(input.notify)) {
+				const notify = input.notify as Record<string, unknown>;
+				input.notify = (notify.pattern ?? notify.log ?? notify.regex) as unknown;
+			}
 			return input as BashParams;
 		},
 		async execute(toolCallId, params: BashParams, signal, onUpdate, ctx) {
@@ -658,12 +710,15 @@ export default function bashImproved(pi: ExtensionAPI): void {
 			const control = parseControl(label);
 			if (!control && startsWithCompoundTasks(label)) {
 				return refusal(
-					"Not run: `tasks` works only as a bash command of its own, so here it would do nothing while the rest ran. Run the `tasks` command in one call (such as `tasks stop 1`) and the rest in the next.",
+					"Not run: `tasks` works only as the tasks tool or as a bash command of its own, so here it would do nothing while the rest ran. Run the `tasks` tool (or the command alone, such as `tasks stop 1`) and the rest in the next call.",
 				);
 			}
 			const ready = control ? undefined : parseReady(params.ready);
 			if (typeof ready === "string") return refusal(`Not run: ${ready}.`);
-			const background = params.run_in_background === true || ready !== undefined;
+			const notifyPattern = control ? undefined : parseNotify(params.notify);
+			if (typeof notifyPattern === "string") return refusal(`Not run: ${notifyPattern}.`);
+			const background =
+				params.run_in_background === true || ready !== undefined || notifyPattern !== undefined;
 
 			let dir = ctx.cwd;
 			if (params.cwd && !control) {
@@ -690,6 +745,12 @@ export default function bashImproved(pi: ExtensionAPI): void {
 				);
 			}
 
+			// A guard against runaway fan-outs: beyond this many running tasks, refuse politely.
+			if (!control && current.table.running().length >= MAX_RUNNING_TASKS)
+				return refusal(
+					`Not run: ${MAX_RUNNING_TASKS} background tasks are already running. Stop some with the tasks tool (\`tasks stop <id>\`, or \`tasks\` to list them) before starting more.`,
+				);
+
 			// A message the user sends while the call waits should not wait for the command. One already
 			// queued when the call starts does not count: a follow-up is only delivered once the agent
 			// stops, so returning early for it would only make the model call again.
@@ -706,6 +767,10 @@ export default function bashImproved(pi: ExtensionAPI): void {
 			let task: Task | undefined;
 			let interrupted = false;
 			let readiness: { spec: ReadySpec; outcome: ReadyOutcome } | undefined;
+			// The first bytes of the output, kept to show with a failing result that was truncated to its end.
+			const head: Buffer[] = [];
+			let headBytes = 0;
+			let exitedWith: number | undefined;
 			const operations: BashOperations = {
 				async exec(command, _cwd, { onData, signal: execSignal, timeout, env }) {
 					if (control) {
@@ -718,6 +783,13 @@ export default function bashImproved(pi: ExtensionAPI): void {
 							`Working directory does not exist: ${dir}\nCannot execute bash commands.`,
 						);
 					const shell = getShellConfig(current.shellPath);
+					const capture = (chunk: Buffer) => {
+						if (headBytes < HEAD_CAPTURE_BYTES) {
+							head.push(chunk.subarray(0, HEAD_CAPTURE_BYTES - headBytes));
+							headBytes += Math.min(chunk.length, HEAD_CAPTURE_BYTES);
+						}
+						onData(chunk);
+					};
 					const result = await runCommand(current.table, {
 						command,
 						label,
@@ -741,14 +813,16 @@ export default function bashImproved(pi: ExtensionAPI): void {
 						signal: execSignal,
 						interrupt,
 						interruptAfterMs: START_CHECK_MS,
-						onData,
+						onData: capture,
 					});
 					if (result.kind === "exited") {
+						exitedWith = result.exitCode;
 						if (ready) readiness = { spec: ready, outcome: { kind: "exited" } };
 						return { exitCode: result.exitCode };
 					}
 					task = result.task;
 					interrupted = result.interrupted;
+					if (notifyPattern) messages.watch(task, notifyPattern);
 					if (ready && !interrupted) {
 						const outcome = await waitReady(task, ready, { signal: execSignal, interrupt });
 						readiness = { spec: ready, outcome };
@@ -774,9 +848,82 @@ export default function bashImproved(pi: ExtensionAPI): void {
 				onUpdate,
 				ctx,
 			);
-			const noted = withNotes(result, { task, mode: ctx.mode, interrupted, ready: readiness });
+			const noted = withNotes(result, {
+				task,
+				mode: ctx.mode,
+				interrupted,
+				ready: readiness,
+				benign: exitedWith === 1 && !control ? benignExit1Note(label) : undefined,
+			});
+			// A failing result was truncated to the end of the output; show where it began too.
+			const truncation = (
+				noted.details as
+					| { truncation?: { truncated?: boolean; totalLines?: number; outputLines?: number } }
+					| undefined
+			)?.truncation;
+			const firstShownLine =
+				truncation?.truncated === true &&
+				Number.isFinite(truncation.totalLines) &&
+				Number.isFinite(truncation.outputLines)
+					? (truncation.totalLines as number) - (truncation.outputLines as number) + 1
+					: undefined;
+			const final =
+				exitedWith !== undefined &&
+				exitedWith !== 0 &&
+				truncation?.truncated === true &&
+				head.length > 0
+					? withHead(noted, Buffer.concat(head), firstShownLine)
+					: noted;
 			// A server that exited before it was ready failed at what it was started for.
-			return readiness?.outcome.kind === "exited" ? { ...noted, isError: true } : noted;
+			return readiness?.outcome.kind === "exited" ? { ...final, isError: true } : final;
+		},
+	});
+
+	pi.registerTool({
+		name: "tasks",
+		label: "Background tasks",
+		description: `Manage the background tasks of the bash tool: list them, read what one printed since you last saw its output (output), look at its recent output without marking it read (peek), wait for one to exit (wait), or stop one. The same verbs work typed into bash as a command of its own (\`tasks output 3\`), but not in pipelines. A wait returns early when the user sends a message; the exit message still comes.`,
+		promptSnippet: "List, read, wait for or stop the bash tool's background tasks",
+		promptGuidelines: [
+			"Use the tasks tool to check on or stop a background task: `tasks wait <id>` when your next step needs its result, `tasks output <id>` to read its new output, `tasks peek <id>` to look without marking it read, `tasks stop <id>` to stop it, `tasks` to list them. Without an id the wait's timeout defaults to 30s.",
+		],
+		parameters: tasksParameters,
+		prepareArguments(args: unknown): Static<typeof tasksParameters> {
+			if (!args || typeof args !== "object") return args as Static<typeof tasksParameters>;
+			const input = { ...(args as Record<string, unknown>) };
+			// The schema stays strict; the shapes models actually send are normalized into it here.
+			const command = input.command ?? input.cmd;
+			if (typeof command === "string" && command.trim()) {
+				// The whole invocation in one field: the grammar parses it into verb, id and timeout.
+				const control = toolControl(args as Record<string, unknown>);
+				if (control.verb === "list") return { verb: "list" } as Static<typeof tasksParameters>;
+				if (control.verb === "usage") return input as Static<typeof tasksParameters>;
+				return {
+					verb: control.verb,
+					id: control.id,
+					...(control.verb === "wait" ? { timeout: control.timeout } : {}),
+				} as Static<typeof tasksParameters>;
+			}
+			if (typeof input.verb === "string") {
+				const verb = input.verb.trim().toLowerCase();
+				input.verb = { kill: "stop", ls: "list", read: "output", show: "output" }[verb] ?? verb;
+			}
+			if (typeof input.timeout === "string" && Number.isFinite(Number(input.timeout)))
+				input.timeout = Number(input.timeout);
+			return input as Static<typeof tasksParameters>;
+		},
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const current = attach(ctx);
+			const control = toolControl(params as Record<string, unknown>);
+			// A message the user sends while a wait waits should end it early, like in the bash tool.
+			const queuedAtStart = ctx.hasPendingMessages();
+			const answer = await runControl(
+				current.table,
+				control,
+				signal,
+				() => !queuedAtStart && ctx.hasPendingMessages(),
+			);
+			return textResult(answer.text, answer.exitCode !== 0);
 		},
 	});
 
@@ -858,11 +1005,10 @@ export default function bashImproved(pi: ExtensionAPI): void {
 		const current = state;
 		state = undefined;
 		jobs.dispose();
+		const unsent = messages.drain().filter((task) => !task.reported);
+		messages.dispose();
 		if (!current) return;
 		current.watcher?.close();
-		clearTimeout(flushTimer);
-		flushTimer = undefined;
-		const unsent = pending.splice(0).filter((task) => !task.reported);
 		if (event.reason === "reload") {
 			// The next runtime binds the same table on its session_start; tasks that end meanwhile are queued,
 			// and so are the ones this runtime had not reported yet.

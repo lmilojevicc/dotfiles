@@ -1,11 +1,12 @@
 /**
- * Process supervision for bash-improved: run a shell command, stop waiting for it after a budget
+ * Process supervision for bash-enhanced: run a shell command, stop waiting for it after a budget
  * while it keeps running, and track it as a background task until its whole process group is gone.
  *
  * Every command runs in its own process group (spawned detached, like Pi's bash tool), so a task is
  * "running" while any process in that group lives, including ones the command started with `&`.
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import {
 	closeSync,
 	fstatSync,
@@ -102,6 +103,13 @@ export class Task {
 	watchers = 0;
 	/** Log offset up to which the model has read the output (`tasks output`). */
 	readOffset = 0;
+	/** Receives complete output lines written after `watchLines` was called. */
+	private onLine: ((line: string) => void) | undefined;
+	private lineCarry = "";
+	/** Set when watching starts mid-line: the first complete line is the tail of an older one. */
+	private dropNextLine = false;
+	/** Decodes chunk by chunk, holding a multi-byte character split across chunks. */
+	private decoder = new StringDecoder("utf8");
 	readonly ended: Promise<void>;
 
 	/** Receives output while a tool call waits in the foreground. */
@@ -266,8 +274,57 @@ export class Task {
 		}
 	}
 
+	/**
+	 * The last `maxBytes` of the log, read without marking them (`tasks peek`), and how many bytes
+	 * the model has not read yet.
+	 */
+	peek(maxBytes = 16 * 1024): { text: string; unread: number } {
+		let fd: number | undefined;
+		try {
+			fd = openSync(this.logPath, "r");
+			const size = fstatSync(fd).size;
+			const start = Math.max(0, size - maxBytes);
+			const buffer = Buffer.alloc(Math.max(0, size - start));
+			readSync(fd, buffer, 0, buffer.length, start);
+			const text = buffer.toString("utf8");
+			return {
+				text: start > 0 ? text.slice(text.indexOf("\n") + 1) : text,
+				unread: Math.max(0, size - this.readOffset),
+			};
+		} catch {
+			return { text: "", unread: 0 };
+		} finally {
+			if (fd !== undefined) closeSync(fd);
+		}
+	}
+
 	markRead(): void {
 		this.readOffset = this.logBytes;
+	}
+
+	/** Call `onLine` for every complete output line written after the output already written. */
+	watchLines(onLine: (line: string) => void): void {
+		this.onLine = onLine;
+		this.lineCarry = "";
+		this.decoder = new StringDecoder("utf8");
+		this.dropNextLine = !this.logEndsAtNewline();
+	}
+
+	/** Whether the log so far ends at a line boundary, so the next byte starts a new line. */
+	private logEndsAtNewline(): boolean {
+		let fd: number | undefined;
+		try {
+			fd = openSync(this.logPath, "r");
+			const size = fstatSync(fd).size;
+			if (size === 0) return true;
+			const last = Buffer.alloc(1);
+			readSync(fd, last, 0, 1, size - 1);
+			return last[0] === 10;
+		} catch {
+			return true;
+		} finally {
+			if (fd !== undefined) closeSync(fd);
+		}
 	}
 
 	moveLog(path: string): void {
@@ -303,6 +360,7 @@ export class Task {
 			}
 			writeSync(this.fd, chunk);
 			this.logBytes += chunk.length;
+			this.feedLines(chunk);
 		} catch {
 			this.closeLog();
 		}
@@ -316,6 +374,22 @@ export class Task {
 			// Nothing to do.
 		}
 		this.fd = undefined;
+	}
+
+	/** Splits output into complete lines for `watchLines`, keeping a bounded unfinished-line carry. */
+	private feedLines(chunk: Buffer): void {
+		if (!this.onLine) return;
+		const lines = (this.lineCarry + this.decoder.write(chunk)).split("\n");
+		this.lineCarry = lines.pop() ?? "";
+		// A single line may be megabytes long; keep only its end, which is where the match usually is.
+		if (this.lineCarry.length > 64 * 1024) this.lineCarry = this.lineCarry.slice(-64 * 1024);
+		for (const line of lines) {
+			if (this.dropNextLine) {
+				this.dropNextLine = false;
+				continue;
+			}
+			if (line) this.onLine(line);
+		}
 	}
 
 	/** Called whenever the shell exits or a pipe closes, then polled until the task has ended. */
@@ -349,6 +423,12 @@ export class Task {
 		this.child.stdout?.destroy();
 		this.child.stderr?.destroy();
 		this.closeLog();
+		if (this.onLine) {
+			this.lineCarry += this.decoder.end();
+			// A carry left from before watching started is the tail of an older line, not a new one.
+			if (this.lineCarry && !this.dropNextLine) this.onLine(this.lineCarry);
+		}
+		this.onLine = undefined;
 		this.end ??= "exit";
 		if (this.watchers > 0) this.reported = true;
 		this.resolveEnded();

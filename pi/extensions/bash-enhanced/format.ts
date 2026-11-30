@@ -18,6 +18,49 @@ export function leadingSleepSeconds(command: string): number | undefined {
 	return Number(match[1]) * unit;
 }
 
+/**
+ * Commands whose exit code 1 is a normal answer, not a failure, with the reason. The exit code of
+ * a pipeline is its last command's, so that is the one looked at.
+ */
+const BENIGN_EXIT_1: Record<string, string> = {
+	grep: "no matches",
+	egrep: "no matches",
+	fgrep: "no matches",
+	rg: "no matches",
+	diff: "the inputs differ",
+	"git diff": "the inputs differ",
+	"git grep": "no matches",
+	test: "the condition is false",
+	"[": "the condition is false",
+};
+
+/** A note on a result whose command exited with code 1 where that is a normal answer. */
+export function benignExit1Note(command: string): string | undefined {
+	const last =
+		command
+			.split(/&&|\|\||;|\||\n/)
+			.at(-1)
+			?.trim() ?? "";
+	const stripped = last
+		.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "")
+		.replace(/^(?:command|builtin|time|nice|nohup|timeout\s+\S+)\s+/, "");
+	const word = (stripped.split(/\s+/)[0] ?? "").replace(/^["'`]|["'`]$/g, "");
+	const name = word.replace(/^.*\//, "");
+	const key = name === "git" ? `git ${stripped.split(/\s+/)[1] ?? ""}` : name;
+	const why = BENIGN_EXIT_1[key];
+	return why === undefined
+		? undefined
+		: `\`${key}\` exited with code 1: ${why}. A normal result, not an error.`;
+}
+
+/** The first lines of a command's output, for a failing result whose shown part is only its end. */
+export function headExcerpt(head: Buffer, maxLines = 20): string {
+	// The capture cut mid-buffer, so a multi-byte character may end the text; drop that tail.
+	const text = head.toString("utf8").replace(/\ufffd+$/, "");
+	const first = text.split("\n").slice(0, maxLines).join("\n");
+	return cleanOutput(first, maxLines);
+}
+
 export function formatDuration(ms: number): string {
 	const seconds = Math.max(0, Math.round(ms / 1000));
 	if (seconds < 60) return `${seconds}s`;
@@ -110,6 +153,18 @@ export function progressReport(task: Task): string {
 	].join("\n");
 }
 
+/** A running task and its recent output, looked at without marking it read (`tasks peek`). */
+export function peekReport(task: Task): string {
+	const { text } = task.peek();
+	const output = cleanOutput(text, 50);
+	return [
+		`Task ${task.id} ${title(task)} is still running (for ${formatDuration(Date.now() - task.startedAt)}).`,
+		`Recent output (peeking marks nothing read; \`tasks output ${task.id}\` still returns everything you have not seen):`,
+		output || "(no output yet)",
+		`Full output: ${task.logPath}`,
+	].join("\n");
+}
+
 /** Appended to a bash result whose command now runs in the background. */
 export function backgroundNotice(
 	task: Task,
@@ -128,6 +183,12 @@ export function backgroundNotice(
 					: `Still running after ${waitSeconds}s, so it continues in the background as task ${id} (pid ${task.pid}).`,
 		`You get a message when it exits; keep working meanwhile. \`tasks output ${id}\` shows its new output, \`tasks wait ${id}\` waits for it, \`tasks stop ${id}\` stops it. Full output: ${task.logPath}`,
 	];
+	if (task.timeoutSeconds !== undefined) {
+		const spent = formatDuration(Date.now() - task.startedAt);
+		lines.push(
+			`Its ${task.timeoutSeconds}s timeout counts from when it started, so ${spent} of it is already spent; it is killed when the deadline passes.`,
+		);
+	}
 	if (oneShot)
 		lines.push(
 			`This run ends when you finish and stops tasks still running then: run \`tasks wait ${id}\` if you need its result.`,

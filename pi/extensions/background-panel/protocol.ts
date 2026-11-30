@@ -79,7 +79,7 @@ export type BackgroundJobsTab = {
 /** A source's jobs: the tab they appear in, and the jobs themselves. An empty `jobs` removes the source. */
 export type BackgroundJobsSnapshot = {
 	version: typeof BACKGROUND_JOBS_PROTOCOL_VERSION;
-	/** Stable source id, such as `bash-improved`. */
+	/** Stable source id, such as `bash-enhanced`. */
 	source: string;
 	tab: BackgroundJobsTab;
 	jobs: BackgroundJob[];
