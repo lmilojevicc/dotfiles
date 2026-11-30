@@ -312,7 +312,7 @@
       },
       "serena": {
         "type": "local",
-        "command": ["lean-mcp", "/home/milo/dotfiles/scripts/lean-mcp-profiles/serena-lean.json"],
+        "command": ["lean-mcp", "{env:HOME}/dotfiles/scripts/lean-mcp-profiles/serena-lean.json"],
         "disabled": false
       }
     }

@@ -69,9 +69,12 @@ JSON has no comments, so they live here.
   - Guard: `tests/opencode-trim.sh`.
 - MCP servers:
   - `pi-web-access`: Pi's web stack (search, fetch).
-  - `serena`: code intelligence through the lean MCP proxy (pyrefly-strict + tsgo primaries). Run
-    `serena-lint-bootstrap` once per machine; kill stale serena MCP processes (or use `--standalone`)
-    after config changes, since the background service reuses MCP server processes across runs.
+  - `serena`: code intelligence through the lean MCP proxy (pyrefly-strict + tsgo primaries). The
+    profile path is `{env:HOME}/dotfiles/scripts/lean-mcp-profiles/serena-lean.json`: OpenCode
+    substitutes `{env:VAR}` in config text (an unset variable becomes an empty string), so the entry
+    works on every machine. Run `serena-lint-bootstrap` once per machine; kill stale serena MCP
+    processes (or use `--standalone`) after config changes, since the background service reuses MCP
+    server processes across runs.
 - Plugins: OpenCode 2.4.2 loads every directory under `plugins/` in both profiles, whether or not
   `opencode.json` lists it (the list only carries options). A CLI-only plugin is removed from bb with a
   `"-<plugin id>"` entry in `bb/opencode.jsonc`; the id equals the directory name. Every plugin
