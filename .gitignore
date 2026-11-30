@@ -25,3 +25,7 @@ opencode/plugins/*/node_modules/
 .serena/
 __pycache__/
 *.egg-info/
+
+# serena-lint-adapter venv link (scripts/serena-lint-bootstrap); pyrefly.toml and
+# pyrightconfig.json in that directory resolve the interpreter through it.
+scripts/serena-lint-adapter/.venv
