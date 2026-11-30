@@ -1,0 +1,19 @@
+{
+  "name": "opencode-workflow",
+  "private": true,
+  "description": "OpenCode plugin: workflow tool running subagent chains and fan-outs as child sessions",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "bun test tests/"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.2"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5"
+  }
+}
