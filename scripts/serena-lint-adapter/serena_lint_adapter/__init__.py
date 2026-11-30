@@ -8,6 +8,7 @@ Runs inside the serena-lint-adapter venv (see scripts/serena-lint-bootstrap),
 where solidlsp is provided by the serena-agent package.
 """
 
+import os
 import shutil
 import threading
 
@@ -19,7 +20,15 @@ from solidlsp.ls_config import (
 )
 from solidlsp.lsp_protocol_handler.server import ProcessLaunchInfo
 
-MASON_BIN = "/home/milo/.local/share/nvim/mason/bin"
+# Mason installs its binaries under the XDG data dir; a relative or unset
+# XDG_DATA_HOME means the spec default, ~/.local/share.
+_DATA_HOME = os.environ.get("XDG_DATA_HOME", "")
+MASON_BIN = os.path.join(
+    _DATA_HOME if os.path.isabs(_DATA_HOME) else os.path.expanduser("~/.local/share"),
+    "nvim",
+    "mason",
+    "bin",
+)
 
 
 def _resolve(binary: str) -> str:
