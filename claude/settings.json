@@ -403,6 +403,11 @@
       "Edit(~/.pi/agent-bb/secrets.yml)"
     ]
   },
+  "statusLine": {
+    "type": "command",
+    "command": "bash ~/.claude/statusline.sh",
+    "refreshInterval": 30
+  },
   "model": "haiku",
   "disableBundledSkills": true,
   "hooks": {
