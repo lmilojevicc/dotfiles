@@ -38,6 +38,8 @@ return {
 
       offsets = {
         { filetype = "snacks_layout_box" },
+        -- Keep tabs to the right of the file tree while it is open.
+        { filetype = "fyler_finder" },
       },
     }
   end,
