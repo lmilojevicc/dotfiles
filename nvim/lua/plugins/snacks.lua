@@ -359,8 +359,9 @@ return {
     Snacks.toggle.zoom():map("<C-w>z", { desc = " Toggle Zoom Window" })
     Snacks.toggle.words():map("<leader>uW", { desc = "󰺯 Toggle Word Highlighting" })
 
+    -- The scheduled/debounced inline update can fire after its buffer is gone.
     local function image_previews_enabled(buf)
-      return vim.b[buf].snacks_image_previews ~= false
+      return vim.api.nvim_buf_is_valid(buf) and vim.b[buf].snacks_image_previews ~= false
     end
 
     if not Snacks.image.inline._preview_toggle_patched then
