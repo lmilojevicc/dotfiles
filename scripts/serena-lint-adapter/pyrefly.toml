@@ -1,5 +1,5 @@
-# The adapter runs inside the serena-lint-adapter venv that scripts/serena-lint-bootstrap
-# creates; that script links it into this directory as .venv. pyrefly then queries the
+# Type-checking only: scripts/serena-lint-bootstrap creates a dev venv (serena-agent +
+# this adapter) and links it into this directory as .venv. pyrefly then queries the
 # interpreter for its site-packages, so no machine-specific path (or Python version)
 # belongs in this file.
 python-interpreter-path = ".venv/bin/python"

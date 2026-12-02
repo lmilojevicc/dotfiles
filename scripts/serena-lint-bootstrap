@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Create/rebuild the serena-lint-adapter venv: serena-agent + the external-LSP
-# adapter from this repo (editable install), so Serena can run LSP-speaking
-# linters (ruff, oxlint) registered via solidlsp's entry-point mechanism.
+# Development venv for scripts/serena-lint-adapter only: serena-agent + the
+# adapter (editable), linked as scripts/serena-lint-adapter/.venv so pyright and
+# pyrefly can type-check the adapter.
 #
-# Run after pulling the repo or after bumping serena-agent:
+# Serena itself does not need this: scripts/lean-mcp-profiles/serena-lean.json
+# runs it through uvx (pinned serena-agent + this adapter), so a new machine only
+# needs uv. Run this only when you edit the adapter:
 #   serena-lint-bootstrap
 set -euo pipefail
 

@@ -4,8 +4,10 @@ Minimal adapters: the SolidLanguageServer base class owns all LSP plumbing
 (didOpen, publishDiagnostics aggregation, request handling); the subclass only
 supplies the launch command and completes the initialize handshake.
 
-Runs inside the serena-lint-adapter venv (see scripts/serena-lint-bootstrap),
-where solidlsp is provided by the serena-agent package.
+Runs in the environment uvx builds for Serena (scripts/lean-mcp-profiles/
+serena-lean.json: serena-agent with this package as an editable extra), where
+solidlsp is provided by the serena-agent package. scripts/serena-lint-bootstrap
+builds the same environment as a local .venv for type-checking the adapter.
 """
 
 import os

@@ -1,7 +1,14 @@
 {
   "upstream": {
-    "command": "$HOME/.local/share/serena-lint-adapter/venv/bin/serena",
+    "command": "uvx",
     "args": [
+      "--python",
+      "3.12",
+      "--from",
+      "serena-agent==2.1.0",
+      "--with-editable",
+      "$HOME/dotfiles/scripts/serena-lint-adapter",
+      "serena",
       "start-mcp-server",
       "--project-from-cwd",
       "--agent-interface",

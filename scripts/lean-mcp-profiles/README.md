@@ -14,10 +14,10 @@ cache traffic than pi-lens there.
 | Piece                      | What it does                                                                                                                                                                                                                      |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `../lean-mcp`              | stdio MCP proxy: compacts descriptions, drops tools/params, shapes results. Needed because Serena v2.1 still _registers_ all 29 tool schemas even when a mode deactivates 20 — the proxy is what makes the surface actually lean. |
-| `serena-lean.json`         | Proxy profile: spawns the adapter venv's serena, applies the lean mode, drops the 20 inactive tools from the client-visible surface.                                                                                              |
+| `serena-lean.json`         | Proxy profile: spawns serena through `uvx` (pinned `serena-agent` + the adapter, editable; nothing to install but `uv`), applies the lean mode, drops the 20 inactive tools from the client-visible surface.                      |
 | `serena-code-intel.yml`    | Serena mode: keeps the 9 symbol/navigation/diagnostics tools; drops memory machinery, onboarding, the instructions manual, and file/shell/editing tools the harness already has.                                                  |
 | `../serena-lint-adapter/`  | Python package registering LSP-speaking linters (ruff, oxlint) as external Serena language servers via solidlsp's entry-point mechanism.                                                                                          |
-| `../serena-lint-bootstrap` | Creates `~/.local/share/serena-lint-adapter/venv` (serena-agent + editable adapter). Run after pulling or bumping serena-agent.                                                                                                   |
+| `../serena-lint-bootstrap` | Dev only: creates a venv (serena-agent + editable adapter) linked as the adapter's `.venv`, for pyright/pyrefly when editing the adapter. Serena does not use it.                                                                 |
 
 ## Profile paths
 

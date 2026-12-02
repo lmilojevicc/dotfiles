@@ -2,7 +2,11 @@
 // lean-mcp — a stdio MCP proxy that trims token cost without touching findings,
 // and can aggregate several upstream MCP servers into one.
 //
-// Usage: lean-mcp <profile.json>
+// Usage: lean-mcp <profile.json | profile-name>
+//
+// A bare name (no `/`, no `.json`) loads lean-mcp-profiles/<name>.json next to this
+// script (symlinks resolved), so harness configs say `lean-mcp serena-lean` and
+// carry no machine path.
 //
 // Single-upstream profile:
 // {
@@ -33,11 +37,15 @@
 
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const profilePath = resolve(process.argv[2] ?? "");
+const profileArg = process.argv[2] ?? "";
+const profilePath = /^[\w.-]+$/.test(profileArg) && !profileArg.endsWith(".json")
+	? resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "lean-mcp-profiles", `${profileArg}.json`)
+	: resolve(profileArg);
 const profileDir = dirname(profilePath);
 const profile = JSON.parse(readFileSync(profilePath, "utf8"));
 
