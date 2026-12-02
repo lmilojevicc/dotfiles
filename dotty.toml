@@ -95,6 +95,8 @@ links = [
 	{ source = "subagent.json", target = "~/.pi/agent/subagent.json" },
 	{ source = "model-instructions.json", target = "~/.pi/agent/model-instructions.json" },
 	{ source = "auto-compact.json", target = "~/.pi/agent/auto-compact.json" },
+	# MCP servers (Serena), read by pi-mcp-adapter from each agent dir; no machine paths inside.
+	{ source = "mcp.json", target = "~/.pi/agent/mcp.json" },
 	{ source = "themes", target = "~/.pi/agent/themes" },
 	{ source = "extensions", target = "~/.pi/agent/extensions" },
 	# BB runs Pi with PI_CODING_AGENT_DIR=~/.pi/agent-bb (set on bb.service).
@@ -109,6 +111,7 @@ links = [
 	# (its `file` setting) and injects it for non-worker threads only. Shared files: [packages.agents].
 	{ source = "model-instructions.json", target = "~/.pi/agent-bb/model-instructions.json" },
 	{ source = "auto-compact.json", target = "~/.pi/agent-bb/auto-compact.json" },
+	{ source = "mcp.json", target = "~/.pi/agent-bb/mcp.json" },
 ]
 
 [packages.posting]

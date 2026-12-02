@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "serena": {
+      "command": "lean-mcp",
+      "args": ["serena-lean"]
+    }
+  }
+}
