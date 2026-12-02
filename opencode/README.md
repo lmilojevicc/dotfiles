@@ -70,10 +70,10 @@ JSON has no comments, so they live here.
 - MCP servers:
   - `pi-web-access`: Pi's web stack (search, fetch).
   - `serena`: code intelligence through the lean MCP proxy (pyrefly-strict + tsgo primaries). The
-    profile path is `{env:HOME}/dotfiles/scripts/lean-mcp-profiles/serena-lean.json`: OpenCode
-    substitutes `{env:VAR}` in config text (an unset variable becomes an empty string), so the entry
-    works on every machine. Run `serena-lint-bootstrap` once per machine; kill stale serena MCP
-    processes (or use `--standalone`) after config changes, since the background service reuses MCP
+    command is `lean-mcp serena-lean`: a bare name loads `scripts/lean-mcp-profiles/serena-lean.json`,
+    which runs Serena through `uvx`, so a machine needs only `uv` and no path is machine-specific.
+    Pi (`pi/mcp.json`) and Claude Code (`claude mcp add -s user serena -- lean-mcp serena-lean`) use
+    the same command. Kill stale serena MCP processes (or use `--standalone`) after config changes, since the background service reuses MCP
     server processes across runs.
 - Plugins: OpenCode 2.4.2 loads every directory under `plugins/` in both profiles, whether or not
   `opencode.json` lists it (the list only carries options). A CLI-only plugin is removed from bb with a

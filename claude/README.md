@@ -72,9 +72,9 @@ lives in the tracked file Claude Code itself edits.
 **Code intelligence is the Serena MCP layer** (see `scripts/lean-mcp-profiles/README.md`
 for the full design, benchmark numbers, and known trade-offs): a lean MCP server
 (`scripts/lean-mcp` + `serena-lean.json`) fronting Serena with pyrefly-strict (Python)
-and tsgo (TypeScript 7) as language-server primaries. Registered user-scope via
-`claude mcp add -s user serena`; requires the adapter venv
-(`~/.local/share/serena-lint-adapter/venv`, created by `serena-lint-bootstrap`).
+and tsgo (TypeScript 7) as language-server primaries. Registered user-scope (machine state in
+`~/.claude.json`) with `claude mcp add -s user serena -- lean-mcp serena-lean`; the profile
+runs Serena through `uvx`, so nothing else needs installing.
 
 The former native LSP plugins (`gopls-lsp`, `rust-analyzer-lsp`, `typescript-lsp`,
 `pyright-lsp`) were uninstalled and are absent from `enabledPlugins`; cc-lens is
