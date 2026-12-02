@@ -29,9 +29,6 @@ assert cmake["version"] == "latest"
 # Kitware ships CMake.app; the postinstall must keep the install CLI-only.
 assert "cmake-gui" in cmake["postinstall"]
 assert "Qt*.framework" in cmake["postinstall"]
-assert mise["tools"]["pypi:oraios/serena"] == {
-    "version": "1.7.0", "package_name": "serena-agent"
-}
 assert "npm:omniroute" not in mise["tools"]
 
 zsh_links = config("dotty.toml")["packages"]["zsh"]["links"]

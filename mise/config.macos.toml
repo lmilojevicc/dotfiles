@@ -33,7 +33,6 @@ bun = "latest"
 "pypi:cloakbrowser" = "latest"
 "pypi:graphifyy" = "latest"
 "pypi:parakeet-mlx" = { version = "latest", os = "macos/arm64" }
-"pypi:oraios/serena" = { version = "1.7.0", package_name = "serena-agent" }
 "pypi:trafilatura" = "latest"
 
 # Go CLI tools. Own dotty/seshagy builds stay unmanaged in ~/go/bin:
