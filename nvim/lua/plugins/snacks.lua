@@ -54,85 +54,6 @@ return {
         hidden = true,
       },
       sources = {
-        explorer = {
-          auto_close = true,
-          hidden = true,
-          ignored = true,
-          win = {
-            list = {
-              keys = {
-                ["<CR>"] = "recursive_toggle",
-                ["l"] = "confirm_nofocus",
-                ["L"] = "confirm",
-              },
-            },
-          },
-          actions = {
-            -- Add preview for floating explorer
-            bufadd = function(_, item)
-              if vim.fn.bufexists(item.file) == 0 then
-                local buf = vim.api.nvim_create_buf(true, false)
-                vim.api.nvim_buf_set_name(buf, item.file)
-                vim.api.nvim_buf_call(buf, vim.cmd.edit)
-              end
-            end,
-            confirm_nofocus = function(picker, item)
-              if item.dir then
-                picker:action("confirm")
-              else
-                picker:action("bufadd")
-              end
-            end,
-
-            -- Expand empty nested dirs
-            recursive_toggle = function(picker, item)
-              local Actions = require("snacks.explorer.actions")
-              local Tree = require("snacks.explorer.tree")
-
-              local get_children = function(node)
-                local children = {}
-                for _, child in pairs(node.children) do
-                  table.insert(children, child)
-                end
-                return children
-              end
-
-              local refresh = function()
-                Actions.update(picker, { refresh = true })
-              end
-
-              ---@param node snacks.picker.explorer.Node
-              local function toggle_recursive(node)
-                Tree:toggle(node.path)
-                refresh()
-                vim.schedule(function()
-                  local children = get_children(node)
-                  if #children ~= 1 then
-                    return
-                  end
-                  local child = children[1]
-                  if not child.dir then
-                    return
-                  end
-                  toggle_recursive(child)
-                end)
-              end
-
-              --
-
-              local node = Tree:node(item.file)
-              if not node then
-                return
-              end
-
-              if node.dir then
-                toggle_recursive(node)
-              else
-                picker:action("confirm")
-              end
-            end,
-          },
-        },
         lsp_symbols = {
           tree = true,
           filter = {
@@ -224,7 +145,8 @@ return {
         { section = "startup" },
       },
     },
-    explorer = { enabled = false, replace_netrw = true, auto_close = true },
+    -- File browsing is Fyler's job; keep Snacks away from netrw and directory buffers.
+    explorer = { enabled = false },
     notifier = { enabled = true },
     bigfile = { enabled = true },
     quickfile = { enabled = true },
@@ -267,9 +189,6 @@ return {
     { "<leader>nd", function() Snacks.notifier.hide() end, desc = "󰎟 Clear notifications", },
     { "<leader>nf", function() Snacks.picker.notifications() end, desc = " Search notifications", },
     { "<leader>ne", function() Snacks.picker.notifications({ filter = "error" }) end, desc = "󰎟 Show error notifications", },
-
-    -- Explorer
-    { "<leader>ee", function() Snacks.explorer.open() end, desc = " Open Snacks Explorer", },
 
     -- Buffer
     { "<leader>bd", function() Snacks.bufdelete() end, desc = " Delete current buffer (file or terminal)", },

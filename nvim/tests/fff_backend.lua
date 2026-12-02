@@ -531,8 +531,7 @@ equal({
     },
   },
 }, snacks.opts.picker.layouts, "custom layouts")
-equal({ enabled = false, replace_netrw = true, auto_close = true }, snacks.opts.explorer, "explorer settings")
-equal(true, snacks.opts.picker.sources.explorer.hidden, "Snacks explorer hidden files")
+equal({ enabled = false }, snacks.opts.explorer, "explorer stays disabled")
 
 if vim.env.SNACKS_RTP then
   vim.opt.rtp:append(vim.env.SNACKS_RTP)
