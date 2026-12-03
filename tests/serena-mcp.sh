@@ -22,7 +22,7 @@ command -v uvx >/dev/null || {
   fail=1
 }
 # Harness entries name the profile, not a path, so they work on every machine.
-for cfg in "$repo/pi/mcp.json" "$repo/opencode/opencode.json"; do
+for cfg in "$repo/pi/mcp-adapter.json" "$repo/opencode/opencode.json"; do
   grep -q '"lean-mcp", *"serena-lean"\|"args": *\["serena-lean"\]' "$cfg" || {
     echo "$cfg: serena entry is not 'lean-mcp serena-lean'"
     fail=1

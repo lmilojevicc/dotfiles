@@ -45,7 +45,7 @@ language — upstream limitation, adapter is the groundwork for a fix).
 
 ## Harness wiring
 
-- **pi** (`pi mcp add serena` / `~/.pi/agent*/mcp.json`):
+- **pi** (`pi/mcp-adapter.json` / `~/.pi/agent*/mcp-adapter.json`):
   `{ "command": "lean-mcp", "args": ["~/dotfiles/scripts/lean-mcp-profiles/serena-lean.json"] }`
 - **Claude Code** (`claude mcp add -s user serena --`): same shape. Disable the
   `*-lsp` plugins and `cc-lens` in `enabledPlugins`; schema trimming matters
