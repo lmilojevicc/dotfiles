@@ -6,7 +6,6 @@
  * "running" while any process in that group lives, including ones the command started with `&`.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { StringDecoder } from "node:string_decoder";
 import {
 	closeSync,
 	fstatSync,
@@ -30,7 +29,7 @@ const IDLE_MS = 200;
 const DRAIN_MS = 1000;
 const MAX_LOG_BYTES = 64 * 1024 * 1024;
 const MAX_TIMER_MS = 2 ** 31 - 1;
-/** Ended tasks kept for `tasks` and `wait`. */
+/** Ended tasks kept for `/tasks` and the background panel. */
 const KEEP_ENDED = 20;
 
 /** Why a task ended: on its own, its timeout, a stop request, or session shutdown. */
@@ -97,19 +96,8 @@ export class Task {
 	exitSignal: NodeJS.Signals | null = null;
 	end: TaskEnd | undefined;
 	spawnError: Error | undefined;
-	/** The model already has this task's final result, so it gets no message when the task ends. */
+	/** The model needs no message when the task ends: it or the user stopped it on purpose. */
 	reported = false;
-	/** Tool calls waiting on this task. A task that ends while watched counts as reported. */
-	watchers = 0;
-	/** Log offset up to which the model has read the output (`tasks output`). */
-	readOffset = 0;
-	/** Receives complete output lines written after `watchLines` was called. */
-	private onLine: ((line: string) => void) | undefined;
-	private lineCarry = "";
-	/** Set when watching starts mid-line: the first complete line is the tail of an older one. */
-	private dropNextLine = false;
-	/** Decodes chunk by chunk, holding a multi-byte character split across chunks. */
-	private decoder = new StringDecoder("utf8");
 	readonly ended: Promise<void>;
 
 	/** Receives output while a tool call waits in the foreground. */
@@ -234,99 +222,6 @@ export class Task {
 		}
 	}
 
-	/**
-	 * Output written since the last call (the first call returns everything), at most `maxBytes` of it:
-	 * when more arrived, the oldest part is skipped and `skipped` says how many bytes.
-	 */
-	unread(maxBytes = 16 * 1024): { text: string; skipped: number } {
-		let fd: number | undefined;
-		try {
-			fd = openSync(this.logPath, "r");
-			const size = fstatSync(fd).size;
-			const start = Math.max(this.readOffset, size - maxBytes);
-			const buffer = Buffer.alloc(Math.max(0, size - start));
-			readSync(fd, buffer, 0, buffer.length, start);
-			const skipped = start - this.readOffset;
-			this.readOffset = size;
-			const text = buffer.toString("utf8");
-			return { text: skipped > 0 ? text.slice(text.indexOf("\n") + 1) : text, skipped };
-		} catch {
-			return { text: "", skipped: 0 };
-		} finally {
-			if (fd !== undefined) closeSync(fd);
-		}
-	}
-
-	/** Log bytes from `offset` on, at most `maxBytes`, and the offset reading stopped at. */
-	readFrom(offset: number, maxBytes = 1024 * 1024): { text: string; end: number } {
-		let fd: number | undefined;
-		try {
-			fd = openSync(this.logPath, "r");
-			const size = fstatSync(fd).size;
-			const start = Math.max(offset, size - maxBytes);
-			const buffer = Buffer.alloc(Math.max(0, size - start));
-			readSync(fd, buffer, 0, buffer.length, start);
-			return { text: buffer.toString("utf8"), end: size };
-		} catch {
-			return { text: "", end: offset };
-		} finally {
-			if (fd !== undefined) closeSync(fd);
-		}
-	}
-
-	/**
-	 * The last `maxBytes` of the log, read without marking them (`tasks peek`), and how many bytes
-	 * the model has not read yet.
-	 */
-	peek(maxBytes = 16 * 1024): { text: string; unread: number } {
-		let fd: number | undefined;
-		try {
-			fd = openSync(this.logPath, "r");
-			const size = fstatSync(fd).size;
-			const start = Math.max(0, size - maxBytes);
-			const buffer = Buffer.alloc(Math.max(0, size - start));
-			readSync(fd, buffer, 0, buffer.length, start);
-			const text = buffer.toString("utf8");
-			return {
-				text: start > 0 ? text.slice(text.indexOf("\n") + 1) : text,
-				unread: Math.max(0, size - this.readOffset),
-			};
-		} catch {
-			return { text: "", unread: 0 };
-		} finally {
-			if (fd !== undefined) closeSync(fd);
-		}
-	}
-
-	markRead(): void {
-		this.readOffset = this.logBytes;
-	}
-
-	/** Call `onLine` for every complete output line written after the output already written. */
-	watchLines(onLine: (line: string) => void): void {
-		this.onLine = onLine;
-		this.lineCarry = "";
-		this.decoder = new StringDecoder("utf8");
-		this.dropNextLine = !this.logEndsAtNewline();
-	}
-
-	/** Whether the log so far ends at a line boundary, so the next byte starts a new line. */
-	private logEndsAtNewline(): boolean {
-		let fd: number | undefined;
-		try {
-			fd = openSync(this.logPath, "r");
-			const size = fstatSync(fd).size;
-			if (size === 0) return true;
-			const last = Buffer.alloc(1);
-			readSync(fd, last, 0, 1, size - 1);
-			return last[0] === 10;
-		} catch {
-			return true;
-		} finally {
-			if (fd !== undefined) closeSync(fd);
-		}
-	}
-
 	moveLog(path: string): void {
 		try {
 			renameSync(this.logPath, path);
@@ -360,7 +255,6 @@ export class Task {
 			}
 			writeSync(this.fd, chunk);
 			this.logBytes += chunk.length;
-			this.feedLines(chunk);
 		} catch {
 			this.closeLog();
 		}
@@ -374,22 +268,6 @@ export class Task {
 			// Nothing to do.
 		}
 		this.fd = undefined;
-	}
-
-	/** Splits output into complete lines for `watchLines`, keeping a bounded unfinished-line carry. */
-	private feedLines(chunk: Buffer): void {
-		if (!this.onLine) return;
-		const lines = (this.lineCarry + this.decoder.write(chunk)).split("\n");
-		this.lineCarry = lines.pop() ?? "";
-		// A single line may be megabytes long; keep only its end, which is where the match usually is.
-		if (this.lineCarry.length > 64 * 1024) this.lineCarry = this.lineCarry.slice(-64 * 1024);
-		for (const line of lines) {
-			if (this.dropNextLine) {
-				this.dropNextLine = false;
-				continue;
-			}
-			if (line) this.onLine(line);
-		}
 	}
 
 	/** Called whenever the shell exits or a pipe closes, then polled until the task has ended. */
@@ -423,14 +301,7 @@ export class Task {
 		this.child.stdout?.destroy();
 		this.child.stderr?.destroy();
 		this.closeLog();
-		if (this.onLine) {
-			this.lineCarry += this.decoder.end();
-			// A carry left from before watching started is the tail of an older line, not a new one.
-			if (this.lineCarry && !this.dropNextLine) this.onLine(this.lineCarry);
-		}
-		this.onLine = undefined;
 		this.end ??= "exit";
-		if (this.watchers > 0) this.reported = true;
 		this.resolveEnded();
 		this.onEnd?.(this);
 	}
@@ -518,8 +389,6 @@ export class TaskTable {
 		task.onLinger = undefined;
 		task.onDeadline = undefined;
 		task.moveLog(join(dirname(task.logPath), `task-${task.id}.log`));
-		// The model saw the output so far in the bash result; `tasks output` starts after it.
-		task.markRead();
 		this.tasks.set(task.id, task);
 		const ended = [...this.tasks.values()].filter((other) => !other.running);
 		for (const old of ended.slice(0, Math.max(0, ended.length - KEEP_ENDED)))

@@ -53,14 +53,6 @@ export function benignExit1Note(command: string): string | undefined {
 		: `\`${key}\` exited with code 1: ${why}. A normal result, not an error.`;
 }
 
-/** The first lines of a command's output, for a failing result whose shown part is only its end. */
-export function headExcerpt(head: Buffer, maxLines = 20): string {
-	// The capture cut mid-buffer, so a multi-byte character may end the text; drop that tail.
-	const text = head.toString("utf8").replace(/\ufffd+$/, "");
-	const first = text.split("\n").slice(0, maxLines).join("\n");
-	return cleanOutput(first, maxLines);
-}
-
 export function formatDuration(ms: number): string {
 	const seconds = Math.max(0, Math.round(ms / 1000));
 	if (seconds < 60) return `${seconds}s`;
@@ -140,30 +132,14 @@ export function endReport(task: Task): string {
 		.join("\n");
 }
 
-/** A running task and what it printed since the model last looked. */
-export function progressReport(task: Task): string {
-	const { text, skipped } = task.unread();
-	const output = cleanOutput(text, 100);
-	return [
-		`Task ${task.id} ${title(task)} is still running (for ${formatDuration(Date.now() - task.startedAt)}).`,
-		output
-			? `${skipped > 0 ? `New output (the last part; ${skipped} earlier bytes are in the log):` : "New output:"}\n${output}`
-			: "No new output since you last saw its output.",
-		`Full output: ${task.logPath}`,
-	].join("\n");
+/** How to stop a task: signal its whole process group, so the processes it started stop too. */
+export function killCommand(task: Task): string {
+	return `kill -- -${task.pid}`;
 }
 
-/** A running task and its recent output, looked at without marking it read (`tasks peek`). */
-export function peekReport(task: Task): string {
-	const { text } = task.peek();
-	const output = cleanOutput(text, 50);
-	return [
-		`Task ${task.id} ${title(task)} is still running (for ${formatDuration(Date.now() - task.startedAt)}).`,
-		`Recent output (peeking marks nothing read; \`tasks output ${task.id}\` still returns everything you have not seen):`,
-		output || "(no output yet)",
-		`Full output: ${task.logPath}`,
-	].join("\n");
-}
+/** The rule every background result repeats, after OpenCode's: no polling, the exit message comes on its own. */
+export const NO_POLL =
+	"You will be notified automatically when it exits, with its output. Don't poll, sleep or read its log in a loop to wait for it: keep working on anything that does not depend on it, or end your turn and you will be re-invoked when it exits.";
 
 /** Appended to a bash result whose command now runs in the background. */
 export function backgroundNotice(
@@ -179,20 +155,15 @@ export function backgroundNotice(
 			: interrupted
 				? `Moved to the background early, as task ${id} (pid ${task.pid}), to handle an incoming message; the command keeps running.`
 				: task.reason === "requested"
-					? `Command running in the background as task ${id} (pid ${task.pid}).`
+					? `Running in the background as task ${id} (pid ${task.pid}).`
 					: `Still running after ${waitSeconds}s, so it continues in the background as task ${id} (pid ${task.pid}).`,
-		`You get a message when it exits; keep working meanwhile. \`tasks output ${id}\` shows its new output, \`tasks wait ${id}\` waits for it, \`tasks stop ${id}\` stops it. Full output: ${task.logPath}`,
+		oneShot
+			? "This run ends when you finish and stops background tasks still running then; you are notified if it exits before that."
+			: NO_POLL,
+		`Full output: ${task.logPath}. To stop it: \`${killCommand(task)}\`.`,
 	];
-	if (task.timeoutSeconds !== undefined) {
-		const spent = formatDuration(Date.now() - task.startedAt);
-		lines.push(
-			`Its ${task.timeoutSeconds}s timeout counts from when it started, so ${spent} of it is already spent; it is killed when the deadline passes.`,
-		);
-	}
-	if (oneShot)
-		lines.push(
-			`This run ends when you finish and stops tasks still running then: run \`tasks wait ${id}\` if you need its result.`,
-		);
+	if (task.timeoutSeconds !== undefined)
+		lines.push(`It is killed ${task.timeoutSeconds}s after it started (its timeout).`);
 	return lines.join("\n");
 }
 
@@ -216,4 +187,12 @@ export function batchReport(tasks: Task[]): string {
 		`${tasks.length} background tasks ended${failures > 0 ? ` (${failures} failed)` : ""}.`,
 		...tasks.map(endReport),
 	].join("\n\n");
+}
+
+/** A task id as people and models write it: `3`, `%3`, `#3` or `task-3`. */
+export function taskId(value: unknown): number | undefined {
+	if (typeof value === "number") return Number.isInteger(value) && value > 0 ? value : undefined;
+	if (typeof value !== "string") return undefined;
+	const id = Number(value.trim().replace(/^(%|#|task[-_ ]?)/i, ""));
+	return Number.isInteger(id) && id > 0 ? id : undefined;
 }

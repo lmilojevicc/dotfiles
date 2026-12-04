@@ -1,20 +1,14 @@
 /**
  * The one channel that turns task lifecycles into messages to the model: exits, batched into one
- * message when they land close together, and the output lines a task's `notify` pattern matched
- * while it ran. Print and JSON runs that already finished get nothing: no one would read a new
- * turn.
+ * message when they land close together. Print and JSON runs that already finished get nothing: no
+ * one would read a new turn.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { batchReport, cleanOutput, failed, status, title } from "./format.ts";
+import { batchReport, failed, status } from "./format.ts";
 import type { Task } from "./tasks.ts";
 
 /** Ended tasks within this long of the first one are reported in one message. */
 const BATCH_MS = 500;
-/** `notify` lines are batched this long into one message, capped per message, task and line. */
-const NOTIFY_BATCH_MS = 200;
-const NOTIFY_MAX_LINES = 50;
-const NOTIFY_MAX_LINE_CHARS = 400;
-const NOTIFY_MAX_NOTICES = 30;
 
 /** What the model and other programs read about one task. */
 export interface TaskDetails {
@@ -55,7 +49,7 @@ export function taskDetails(task: Task): TaskDetails {
 	};
 }
 
-/** Sends the model its background-task messages: exits (batched) and `notify` lines. */
+/** Sends the model its background-task messages: exits, batched. */
 export class TaskMessages {
 	private readonly pi: ExtensionAPI;
 	private readonly type: string;
@@ -74,7 +68,7 @@ export class TaskMessages {
 		this.ctx = ctx;
 	}
 
-	/** A background task ended that the model did not wait for or stop. */
+	/** A background task ended that no one stopped on purpose. */
 	ended(task: Task): void {
 		if (task.reported || this.pending.includes(task)) return;
 		this.pending.push(task);
@@ -98,7 +92,7 @@ export class TaskMessages {
 	private flush(): void {
 		clearTimeout(this.flushTimer);
 		this.flushTimer = undefined;
-		// A task the model read to its end (or waited for) in the meantime needs no message.
+		// A task stopped on purpose in the meantime needs no message.
 		const ended = this.pending.splice(0).filter((task) => !task.reported);
 		if (ended.length === 0) return;
 		for (const task of ended) task.reported = true;
@@ -107,57 +101,6 @@ export class TaskMessages {
 				? taskDetails(ended[0])
 				: { tasks: ended.map(taskDetails), failed: ended.some(failed) };
 		this.send(batchReport(ended), details);
-	}
-
-	/**
-	 * Send the output lines matching the task's `notify` pattern while it runs, so the model learns
-	 * of a crash or of progress without polling. A task that matches too often is muted: the log
-	 * keeps everything, and the exit message still comes.
-	 */
-	watch(task: Task, pattern: RegExp): void {
-		let pending: string[] = [];
-		let timer: NodeJS.Timeout | undefined;
-		let notices = 0;
-		const flush = () => {
-			timer = undefined;
-			if (pending.length === 0 || !task.running) {
-				pending = [];
-				return;
-			}
-			const lines = pending.splice(0, NOTIFY_MAX_LINES);
-			notices++;
-			this.send(
-				`Background task ${task.id} ${title(task)} printed ${
-					lines.length === 1 ? "a line" : `${lines.length} lines`
-				} matching ${pattern}:\n${lines.join("\n")}`,
-				taskDetails(task),
-			);
-			if (notices === NOTIFY_MAX_NOTICES && task.running)
-				this.send(
-					`Background task ${task.id} ${title(
-						task,
-					)} keeps printing matching lines; further matches are not reported. \`tasks output ${task.id}\` reads the log.`,
-					taskDetails(task),
-				);
-		};
-		task.watchLines((line) => {
-			if (notices >= NOTIFY_MAX_NOTICES || !task.running) return;
-			const clean = cleanOutput(line, 1).slice(0, NOTIFY_MAX_LINE_CHARS);
-			if (!clean) return;
-			pattern.lastIndex = 0;
-			if (!pattern.test(clean)) return;
-			pending.push(clean);
-			if (pending.length >= NOTIFY_MAX_LINES) {
-				clearTimeout(timer);
-				flush();
-			} else {
-				timer ??= setTimeout(flush, NOTIFY_BATCH_MS);
-			}
-		});
-		void task.ended.then(() => {
-			clearTimeout(timer);
-			pending = [];
-		});
 	}
 
 	/** Stop reporting; ended tasks not yet sent are lost (the caller drains them first). */

@@ -15,16 +15,6 @@ import {
 
 const tables: TaskTable[] = [];
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => boolean, timeoutMs = 5000): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (!condition()) {
-		if (Date.now() > deadline) throw new Error("Timed out waiting for the condition");
-		await sleep(20);
-	}
-}
-
 function table(): { table: TaskTable; ended: Task[] } {
 	const created = new TaskTable(mkdtempSync(join(tmpdir(), "tasks-")));
 	const ended: Task[] = [];
@@ -184,16 +174,6 @@ test("stopping a task escalates to SIGKILL when SIGTERM is ignored", async () =>
 	assert.ok(!groupAlive(task.pid));
 });
 
-test("a task that ends while a call waits on it counts as reported", async () => {
-	const { table: tasks, ended } = table();
-	const result = await runCommand(tasks, options("sleep 0.5", { waitMs: 100 }));
-	const task = (result as { task: Task }).task;
-	task.watchers++;
-	await task.ended;
-	assert.ok(task.reported);
-	assert.deepEqual(ended, [task]);
-});
-
 test("stopAll stops every command without reporting it", async () => {
 	const { table: tasks, ended } = table();
 	const background = await runCommand(tasks, options("sleep 30", { waitMs: 100 }));
@@ -214,32 +194,6 @@ test("tasks that end while no runtime is bound are delivered when one binds", as
 	const delivered: Task[] = [];
 	tasks.bind({ ended: (ended) => delivered.push(ended), changed: () => {} });
 	assert.deepEqual(delivered, [task]);
-});
-
-test("unread output starts after what the foreground call showed and moves on with each read", async () => {
-	const { table: tasks } = table();
-	const run = options("echo first; sleep 0.4; echo second; sleep 0.4; echo third; sleep 30", {
-		waitMs: 200,
-	});
-	const task = ((await runCommand(tasks, run)) as { task: Task }).task;
-	assert.equal(run.output(), "first\n");
-	await until(() => task.tail().includes("second"));
-	assert.deepEqual(task.unread(), { text: "second\n", skipped: 0 });
-	assert.deepEqual(task.unread(), { text: "", skipped: 0 });
-	await until(() => task.tail().includes("third"));
-	assert.deepEqual(task.unread(), { text: "third\n", skipped: 0 });
-});
-
-test("unread output keeps the newest part when too much arrived", async () => {
-	const { table: tasks } = table();
-	const task = (
-		(await runCommand(tasks, options("seq 1 2000; sleep 30", { waitMs: 300 }))) as { task: Task }
-	).task;
-	task.readOffset = 0;
-	const { text, skipped } = task.unread(100);
-	assert.ok(skipped > 0);
-	assert.ok(text.endsWith("2000\n"));
-	assert.match(text, /^\d+\n/, "starts at a line boundary");
 });
 
 test("task directories of dead Pi processes are removed, others are kept", () => {
