@@ -9,5 +9,19 @@
         "extensions": [".py", ".pyi"]
       }
     }
+  },
+  "tools": {
+    "analyze": {
+      "enabled": false
+    },
+    "health": {
+      "enabled": false
+    },
+    "latency": {
+      "enabled": false
+    },
+    "effective_config": {
+      "enabled": false
+    }
   }
 }
