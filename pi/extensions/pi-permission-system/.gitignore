@@ -1,3 +1,4 @@
 # Runtime permission logs stay machine-local and out of git.
 logs/
 *.jsonl
+config.local.json
