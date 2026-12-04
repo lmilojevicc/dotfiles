@@ -208,6 +208,8 @@ export function createEditorFocus({
 			installTimer = undefined;
 			editor = undefined;
 			tui = undefined;
+			// A session that ends while the pane is unfocused must not leave the next one without a cursor.
+			paneFocused = true;
 		},
 	};
 }
