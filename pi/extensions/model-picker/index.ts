@@ -66,8 +66,8 @@ export default function modelPicker(pi: ExtensionAPI): void {
 				{
 					overlay: true,
 					overlayOptions: {
-						// Pi clamps this to the terminal minus margins; beyond ~80 columns rows are just padding.
-						width: 80,
+						// Pi clamps this to the terminal minus margins; beyond ~96 columns rows are just padding.
+						width: 96,
 						maxHeight: "85%",
 						margin: { left: 1, right: 1 },
 						anchor: "center",
