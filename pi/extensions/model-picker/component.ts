@@ -63,7 +63,7 @@ const windowStart = (offset: number, index: number, length: number, rows: number
 
 export class ModelPickerComponent implements Component, Focusable {
 	private readonly options: Options;
-	private readonly input = new Input();
+	private readonly input = new Input({ prompt: "" });
 	private matches: PickerModel[];
 	private results: PickerModel[];
 	private counts: Map<string, number>;
@@ -407,7 +407,29 @@ export class ModelPickerComponent implements Component, Focusable {
 		}
 		// Mode transitions never change body capacity or the centered frame's height.
 		if (this.options.vimMode) while (footerLines.length < vimFooterRows) footerLines.push("");
-		const overhead = 2 + footerLines.length + (framed ? 4 : 0);
+		const session = this.options.scoped ? " [session]" : "";
+		const heading =
+			clip(
+				twoPane || this.pane === "providers" ? "Model picker" : text(scopeLabel(this.scope)),
+				contentWidth - visibleWidth(session) - (framed ? 2 : 0),
+			) + session;
+		const title = (framed ? theme.fg("accent", "● ") : "") + theme.bold(heading);
+		const compactError = !!this.favoriteError && (!framed || contentWidth < 60);
+		const titleLine =
+			title +
+			(this.favoriteError && !compactError
+				? theme.fg("warning", ` · ${text(this.favoriteError)}`)
+				: "");
+		const searchLabel = compactError
+			? theme.fg("warning", "Favorites error: ")
+			: theme.fg("muted", "Search: ");
+		// The title and the search field share one line when the field keeps room to type;
+		// narrow pickers put the search on its own line.
+		const inline = visibleWidth(titleLine) + 2 + visibleWidth(searchLabel) + 12 <= contentWidth;
+		const lead = inline ? `${titleLine}  ${searchLabel}` : searchLabel;
+		const search = lead + this.input.render(Math.max(1, contentWidth - visibleWidth(lead)))[0];
+		const header = inline ? [search] : [titleLine, search];
+		const overhead = header.length + footerLines.length + (framed ? 4 : 0);
 		if (
 			width < 20 ||
 			height < overhead + 1 ||
@@ -421,29 +443,11 @@ export class ModelPickerComponent implements Component, Focusable {
 			];
 		}
 		this.usable = true;
-		const session = this.options.scoped ? " [session]" : "";
-		const heading =
-			clip(
-				twoPane || this.pane === "providers" ? "Model picker" : text(scopeLabel(this.scope)),
-				contentWidth - visibleWidth(session) - (framed ? 2 : 0),
-			) + session;
-		const title = (framed ? theme.fg("accent", "● ") : "") + theme.bold(heading);
-		const compactError = !!this.favoriteError && (!framed || contentWidth < 60);
-		const searchPrefix = compactError
-			? theme.fg("warning", "Favorites error: ")
-			: theme.fg("muted", this.options.vimMode && !searching ? "/ search: " : "Search: ");
-		const search =
-			searchPrefix + this.input.render(Math.max(1, contentWidth - visibleWidth(searchPrefix)))[0];
 		const bordered = (line: string) =>
 			theme.fg("border", "│") + " " + fill(line, contentWidth) + " " + theme.fg("border", "│");
 		const lines: string[] = [];
 		if (framed) lines.push(theme.fg("border", `╭${"─".repeat(width - 2)}╮`));
-		const header =
-			title +
-			(this.favoriteError && !compactError
-				? theme.fg("warning", ` · ${text(this.favoriteError)}`)
-				: "");
-		lines.push(framed ? bordered(header) : clip(header), framed ? bordered(search) : clip(search));
+		for (const line of header) lines.push(framed ? bordered(line) : clip(line));
 		// Catalogue-based height is stable even when Favorites empties or counts change.
 		const rows = Math.max(
 			1,
@@ -527,7 +531,7 @@ export class ModelPickerComponent implements Component, Focusable {
 			const prefix =
 				(active ? theme.fg("accent", "›") : " ") +
 				` ${this.isFavorite(model) ? "★" : " "}${current ? "*" : " "} `;
-			const badges = `${contextLabel(model.contextWindow).padStart(5)} ${model.reasoning ? "think" : "     "}`;
+			const badges = `${model.reasoning ? "think" : "     "} ${contextLabel(model.contextWindow).padStart(5)}`;
 			const labelWidth = badgeColumn ? size - 5 - badges.length - 2 : size - 5;
 			const label = truncateToWidth(rowLabel(model), Math.max(0, labelWidth), "…");
 			const name = active

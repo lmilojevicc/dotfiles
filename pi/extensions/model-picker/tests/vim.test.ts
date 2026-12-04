@@ -356,7 +356,8 @@ for (const width of [20, 25, 35, 64, 100])
 	test(`Vim compact mode hints retain stable rows at width ${width}`, () => {
 		const f = setup();
 		const normal = f.component.render(width);
-		assert.match(normal.join("\n"), /\/ search/);
+		// The "/ search" hint lives in the footer, which drops it when the picker is too narrow.
+		if (width >= 25) assert.match(normal.join("\n"), /\/ search/);
 		assert.match(normal.join("\n"), /Enter save.*Esc close/);
 		if (width >= 64) assert.match(normal.join("\n"), /j\/k move.*h\/l pane/);
 		f.component.handleInput("/");

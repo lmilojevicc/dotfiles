@@ -303,13 +303,13 @@ test("actual host overlay composition keeps search, cursor and selected row visi
 	};
 	assertVisible();
 	assert.match(f.tui.render(80).join("\n"), /below-editor widget 9/);
-	assert.equal(f.renderedWidth(), 78, "80-column cap, clamped inside the inset");
+	assert.equal(f.renderedWidth(), 78, "the cap is clamped inside the inset");
 	const wide = f.screen().map(stripVTControlCharacters);
 	assert.ok(wide.find((line) => line.includes("╭"))!.indexOf("╭") > 0);
 	f.terminal.columns = 160;
 	f.resize();
 	await f.render();
-	assert.equal(f.renderedWidth(), 80, "wide terminals keep the 80-column cap");
+	assert.equal(f.renderedWidth(), 96, "wide terminals keep the 96-column cap");
 	f.terminal.columns = 80;
 	f.resize();
 	await f.render();
@@ -801,8 +801,14 @@ test("actual inset host guards raw resize before repaint, then reveals selection
 	const pageRows = f.frameLines().filter((line) => /model-\d+/.test(line)).length;
 	f.input("\x1b[6~");
 	await f.render();
-	// Favorites model-05/model-17 precede model-00,01,02,... in this fixture.
-	assert.equal(f.component().getSelectedModel(), f.entries[pageRows - 1]);
+	// Favorites model-05/model-17 precede model-00,01,02,... in this fixture; the selection
+	// starts on model-17 (index 1) and a page moves it by the visible row count.
+	const order = [
+		f.entries[5],
+		f.entries[17],
+		...f.entries.filter((_, index) => index !== 5 && index !== 17),
+	];
+	assert.equal(f.component().getSelectedModel(), order[1 + pageRows]);
 	const state = f.tui.captureRenderState();
 	assert.match(f.screen()[state.hardwareCursorRow - state.previousViewportTop], /Search:/);
 	f.input("\x1b");

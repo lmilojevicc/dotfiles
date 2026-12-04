@@ -30,27 +30,26 @@ This is a small modal list navigator, not a full Vim editor or motion system. Mo
 
 ## Layout
 
-A centered floating overlay, 80 columns wide at most (narrower terminals get their width minus a one-column inset each side) and at most 85% height / 22 rows. It has a rounded frame, a provider sidebar (All, Favorites, providers with live counts) and a model list, drawn with the active Pi theme:
+A centered floating overlay, 96 columns wide at most (narrower terminals get their width minus a one-column inset each side) and at most 85% height / 22 rows. It has a rounded frame, a provider sidebar (All, Favorites, providers with live counts) and a model list, drawn with the active Pi theme:
 
 ```
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ ● Model picker                                                               │
-│ / search: >                                                                  │
+│ ● Model picker  Search:                                                      │
 ├────────────────────────┬─────────────────────────────────────────────────────┤
-│ › All (7)              │   ★  anthropic/claude-sonnet-5-5         128k think │
-│   Favorites (2)        │ › ★* anthropic/claude-opus-5-5           128k think │
-│   anthropic (3)        │      anthropic/claude-haiku-5-5          128k think │
-│   google (1)           │      google/gemini-3-pro                 2.1M think │
-│   openai (2)           │      openai/gpt-6                          1M       │
-│   openrouter (1)       │      openai/gpt-6-mini-extremely-long…   128k think │
-│                        │      openrouter/deepseek/deepseek-v4     128k think │
+│ › All (7)              │   ★  anthropic/claude-sonnet-5-5        think  128k │
+│   Favorites (2)        │ › ★* anthropic/claude-opus-5-5          think  128k │
+│   anthropic (3)        │      anthropic/claude-haiku-5-5         think  128k │
+│   google (1)           │      google/gemini-3-pro                think  2.1M │
+│   openai (2)           │      openai/gpt-6                                1M │
+│   openrouter (1)       │      openai/gpt-6-mini-extremely-long…  think  128k │
+│                        │      openrouter/deepseek/deepseek-v4    think  128k │
 ├────────────────────────┴─────────────────────────────────────────────────────┤
 │ Enter save · Esc close · / search · j/k move · h/l pane · Tab pane           │
 │ Ctrl+F favorite                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
-- Model rows are columns: `›` selection marker (accent), `★` favorite, `*` current session model, the name (provider/ID in All and Favorites, ID inside a provider) ellipsized with `…`, then dim badges for context window and `think` (reasoning). The selected name is accent + bold; the current model is green; secondary info is dim.
+- Model rows are columns: `›` selection marker (accent), `★` favorite, `*` current session model, the name (provider/ID in All and Favorites, ID inside a provider) ellipsized with `…`, then dim badges for `think` (reasoning, when the model has it) and the context window, right-aligned. The selected name is accent + bold; the current model is green; secondary info is dim.
 - Badges drop out when keeping them would squeeze names below 32 columns and a visible name would not fit beside them.
 - The active sidebar scope stays accented while browsing models; counts are dim.
 - Footer hints are dim with the key in bold, packed whole (never truncated): Enter save (or back to models) and Escape clear/close first, then Vim and Tab/Ctrl+F hints as space allows. In Vim SEARCH the footer is `Enter/Esc navigate`.

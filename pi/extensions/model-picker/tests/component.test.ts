@@ -112,8 +112,8 @@ test("arrows and page keys scroll focused provider/results windows", () => {
 	component.handleInput("\x1b[6~");
 	assert.equal(
 		component.getSelectedModel(),
-		many[3],
-		"three physical body rows after frame and footer",
+		many[4],
+		"four physical body rows after frame, one header line and footer",
 	);
 	for (let i = 0; i < 20; i++) component.handleInput(down);
 	assert.match(component.render(80).join("\n"), /p23\/model-23/);
@@ -123,7 +123,11 @@ test("arrows and page keys scroll focused provider/results windows", () => {
 	assert.deepEqual(component.getScope(), { kind: "provider", provider: "p29" });
 	assert.match(component.render(80).join("\n"), /› p29 \(1\)/);
 	component.handleInput("\x1b[5~");
-	assert.deepEqual(component.getScope(), { kind: "provider", provider: "p26" });
+	assert.deepEqual(
+		component.getScope(),
+		{ kind: "provider", provider: "p25" },
+		"a page is four rows",
+	);
 });
 
 test("injected native selection bindings and hints are honored", () => {
@@ -245,7 +249,8 @@ for (const height of [1, 2, 3, 4])
 		for (const width of [7, 19, 20, 25, 80]) {
 			const lines = component.render(width);
 			const initial = component.getSelectedModel();
-			if (height < 4 || width < 20) {
+			// Wide enough for the title and search on one line, a picker needs one row less.
+			if (width < 20 || height < (width >= 25 ? 3 : 4)) {
 				assert.match(lines[0], /Resize/);
 				for (const key of [down, tab, "shared", "\r"]) component.handleInput(key);
 				assert.equal(component.getSelectedModel(), initial);
@@ -259,7 +264,7 @@ for (const height of [1, 2, 3, 4])
 			}
 		}
 		component.handleInput("\r");
-		assert.equal(selected.length, height === 4 ? 1 : 0);
+		assert.equal(selected.length, height >= 3 ? 1 : 0);
 	});
 
 test("confirmation waits for the selected model to render, including return from providers and resize", () => {
