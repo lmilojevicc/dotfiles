@@ -18,7 +18,6 @@ import {
 	BACKGROUND_JOBS_SNAPSHOT_EVENT,
 } from "../protocol.ts";
 import { BackgroundJobsRegistry } from "../registry.ts";
-import type { BackgroundPanelOpenKey } from "../config.ts";
 
 const shellTab: BackgroundJobsTab = {
 	id: "shell",
@@ -175,15 +174,8 @@ interface Setup {
 	clock: FakeClock;
 	fake: FakeUi;
 	publish: (jobs: BackgroundJob[], tab?: BackgroundJobsTab) => void;
-	setConfig: (next: Partial<RuntimeConfig>) => void;
 	reply: (payload: Record<string, unknown>) => string;
 }
-
-type RuntimeConfig = {
-	openKey: BackgroundPanelOpenKey;
-	tabOrder: Record<string, number>;
-	hideNativeWidgets: boolean;
-};
 
 interface FakeClock extends AnimationScheduler {
 	/** Runs every scheduled handler once, advancing the wall clock by one frame. */
@@ -217,22 +209,11 @@ function fakeClock(): FakeClock {
 	return clock;
 }
 
-function setup(
-	options: {
-		openKey?: BackgroundPanelOpenKey;
-		hideNativeWidgets?: boolean;
-		clock?: FakeClock;
-	} = {},
-): Setup {
+function setup(options: { clock?: FakeClock } = {}): Setup {
 	const events = bus();
 	const registry = new BackgroundJobsRegistry();
 	const clock = options.clock ?? fakeClock();
-	let config: RuntimeConfig = {
-		openKey: options.openKey ?? ("down" as const),
-		tabOrder: {},
-		hideNativeWidgets: options.hideNativeWidgets ?? true,
-	};
-	const controller = new BackgroundPanelController(events, registry, () => config, clock);
+	const controller = new BackgroundPanelController(events, registry, clock);
 	const fake = fakeContext();
 	return {
 		clock,
@@ -247,9 +228,6 @@ function setup(
 				tab,
 				jobs,
 			}),
-		setConfig: (next: Partial<RuntimeConfig>) => {
-			config = { ...config, ...next };
-		},
 		/** Replies to the newest action request; returns the requestId. */
 		reply: (payload: Record<string, unknown>) => {
 			const request = [...events.emitted]
@@ -425,14 +403,6 @@ describe("background panel key handling", () => {
 		assert.equal(fake.press("\x1b[B"), false);
 	});
 
-	it("honors a configured open key", () => {
-		const { controller, fake, publish } = setup({ openKey: "up" });
-		controller.startSession(fake.ctx);
-		publish([running]);
-		assert.equal(fake.press("\x1b[B"), false);
-		assert.equal(fake.press("\x1b[A"), true);
-	});
-
 	it("installs nothing outside a TUI session", () => {
 		const { events, controller, fake, publish } = setup();
 		const plain = fakeContext("", { hasUI: false });
@@ -461,14 +431,6 @@ describe("background panel widgets", () => {
 		assert.ok(keys.includes("bg-sessions"));
 		controller.suppressReplacedWidgets(fake.ctx);
 		assert.equal(fake.widgetCalls.filter(([key]) => key === "bg-sessions").length, 2);
-	});
-
-	it("keeps replaced widgets when configured", () => {
-		const { controller, fake } = setup({ hideNativeWidgets: false });
-		controller.startSession(fake.ctx);
-		const keys = fake.widgetCalls.map(([key]) => key);
-		assert.ok(keys.includes("background-panel"));
-		assert.equal(keys.includes("bg-sessions"), false);
 	});
 });
 

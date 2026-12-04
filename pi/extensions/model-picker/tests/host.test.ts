@@ -76,8 +76,8 @@ async function hostFixture(
 	const favoriteBytes =
 		JSON.stringify({
 			favorites: options.favorites ?? [
-				"provider/model-05",
-				"provider/model-17",
+				favoriteKey(model("provider", "model-05")),
+				favoriteKey(model("provider", "model-17")),
 				"unavailable/model",
 			],
 			extra: true,
@@ -147,6 +147,8 @@ async function hostFixture(
 		editorContainer,
 		ui: tui,
 		keybindings: kb,
+		// Pi 1.8 tracks open extension overlays on the host.
+		extensionOverlays: new Map(),
 		session: {
 			isStreaming: false,
 			isCompacting: false,
@@ -292,7 +294,7 @@ test("actual host overlay composition keeps search, cursor and selected row visi
 	const assertVisible = () => {
 		const lines = f.screen();
 		assert.match(lines.join("\n"), /Search:/);
-		assert.match(lines.join("\n"), /★\* provider\/model-17/);
+		assert.match(lines.join("\n"), /★\* (?:\x1b\[[0-9;]*m)*provider\/model-17/);
 		assert.ok(lines.every((line) => visibleWidth(line) <= f.terminal.columns));
 		const state = f.tui.captureRenderState();
 		const cursorRow = state.hardwareCursorRow - state.previousViewportTop;
@@ -301,9 +303,16 @@ test("actual host overlay composition keeps search, cursor and selected row visi
 	};
 	assertVisible();
 	assert.match(f.tui.render(80).join("\n"), /below-editor widget 9/);
-	assert.equal(f.renderedWidth(), 76, "95% inset width, not terminal columns");
+	assert.equal(f.renderedWidth(), 78, "80-column cap, clamped inside the inset");
 	const wide = f.screen().map(stripVTControlCharacters);
 	assert.ok(wide.find((line) => line.includes("╭"))!.indexOf("╭") > 0);
+	f.terminal.columns = 160;
+	f.resize();
+	await f.render();
+	assert.equal(f.renderedWidth(), 80, "wide terminals keep the 80-column cap");
+	f.terminal.columns = 80;
+	f.resize();
+	await f.render();
 	assert.ok(f.frameLines().length <= 20, "85% of 24 rows");
 	f.terminal.columns = 25;
 	f.terminal.rows = 6;
@@ -379,7 +388,7 @@ for (const state of ["streaming", "compacting"] as const) {
 			if (outcome === "favorite-toggle")
 				assert.deepEqual(
 					JSON.parse(readFileSync(join(f.root, "model-favorites.json"), "utf8")).favorites,
-					["provider/model-05", "unavailable/model"],
+					[favoriteKey(model("provider", "model-05")), "unavailable/model"],
 				);
 			else
 				assert.equal(readFileSync(join(f.root, "model-favorites.json"), "utf8"), f.favoriteBytes);
@@ -719,7 +728,7 @@ test("Favorites write failure preserves star, row, query, scope and count", asyn
 	await running;
 });
 
-for (const favorites of [[], ["unavailable/model"], ["alpha/shared"]])
+for (const favorites of [[], ["unavailable/model"], ['["alpha","shared"]']])
 	test(`Favorites empty versus query-no-match: ${JSON.stringify(favorites)}`, async (t) => {
 		const f = await hostFixture(t, false, {
 			models: [model("alpha", "shared"), model("beta", "other")],
@@ -730,7 +739,7 @@ for (const favorites of [[], ["unavailable/model"], ["alpha/shared"]])
 			.handler("", f.context as never);
 		await f.render();
 		await enterFavorites(f);
-		if (!favorites.includes("alpha/shared")) assert.match(frame(f), /No favorites yet/);
+		if (!favorites.includes('["alpha","shared"]')) assert.match(frame(f), /No favorites yet/);
 		f.input("other");
 		await f.render();
 		assert.equal(f.component().getSelectedModel(), undefined);
@@ -738,7 +747,7 @@ for (const favorites of [[], ["unavailable/model"], ["alpha/shared"]])
 		assert.match(frame(f), /Favorites \(0\)/);
 		assert.match(
 			frame(f),
-			favorites.includes("alpha/shared") ? /No matching models/ : /No favorites yet/,
+			favorites.includes('["alpha","shared"]') ? /No matching models/ : /No favorites yet/,
 		);
 		f.input("\x06");
 		f.input("\r");
@@ -775,7 +784,7 @@ test("actual inset host guards raw resize before repaint, then reveals selection
 	assert.equal(readFileSync(join(f.root, "model-favorites.json"), "utf8"), bytes);
 	f.resize();
 	await f.render();
-	// Width is also raw columns, not the 95% rendered width.
+	// Width is also raw columns, not the capped overlay width.
 	f.terminal.columns = 40;
 	f.input(down);
 	f.input("\x06");

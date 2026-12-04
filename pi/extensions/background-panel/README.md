@@ -3,7 +3,7 @@
 One place for everything running in the background, after OpenCode v2's composer. It is a private dotfiles plugin: the bridges read other packages' internals, which is why it does not ship as a public package.
 
 - A status, `↓ 1 workflow · 3 subagents · 1 shell`, counts what runs. It is published as Pi's native `background-jobs` status key; [zentui-status-bridge](../zentui-status-bridge) can move it into the zentui editor border (`$jobs` in `pi/zentui.json`, and it is in that extension's `include` there). It is plain text and does not animate.
-- The open key (default **↓**) on an empty, focused editor opens the panel in the editor's place: tabs on top (Subagents, Shell, Terminals), up to five rows, key hints below. The panel is alive while anything runs, in pi-subagents' widget style: rows lead with a state glyph, times tick. The animation runs only while the panel or the output view is open and something runs.
+- **↓** on an empty, focused editor opens the panel in the editor's place: tabs on top (Subagents, Shell, Terminals), up to five rows, key hints below. The panel is alive while anything runs, in pi-subagents' widget style: rows lead with a state glyph, times tick. The animation runs only while the panel or the output view is open and something runs.
   - **↑/↓** move between rows; ↑ on the first row closes the panel, like **Esc**.
   - **←/→** switch tabs.
   - **Enter** opens the selected job's output in a bordered overlay: it follows new output until you scroll (**↑/↓**, **PgUp/PgDn**, **Home**), **End** follows again, **Esc** goes back to the panel. A subagent's output is its own Pi session rendered as markdown (task, thinking, tool calls with short results, the answer), like the main session.
@@ -16,25 +16,12 @@ One place for everything running in the background, after OpenCode v2's composer
   - Tab labels carry a dot and their count of visible jobs: `● Subagents 3` (accent) while the tab has running jobs, `○ Shell 1` (dim) when it has only finished ones. The selected tab is bold.
 - TUI only; in RPC (BB), print and JSON modes it does nothing. Loading the extension enables it — there is no `enabled` flag.
 
-## Config file
+## Behaviour
 
-Optional JSON file `background-panel.json` in the agent dir (`~/.pi/agent/background-panel.json`), or a path in `PI_BACKGROUND_PANEL_CONFIG`. All fields are optional; a missing file means defaults, an invalid file means defaults with one warning. The file is read once, when the first session starts.
-
-```json
-{
-	"openKey": "down",
-	"tabOrder": {},
-	"bridges": { "piSubagents": true, "piInteractiveShell": true },
-	"hideNativeWidgets": true,
-	"backgroundShells": true
-}
-```
-
-- `openKey` (`down`, `up`, or `ctrl+j`; default `down`): the key that opens the panel when the editor is empty, focused, and jobs exist. Other keys always stay with the editor.
-- `tabOrder`: per-tab order overrides by tab id; a tab without an entry keeps its provider's `order` (default 100).
-- `bridges` (default both `true`): whether the built-in bridges below may publish their tabs. A bridge whose package is not loaded publishes nothing, so no empty tab appears.
-- `hideNativeWidgets` (default `true`): remove widgets the panel replaces — pi-interactive-shell's `bg-sessions` background session list. They return when their extension reinstalls them and the panel is gone.
-- `backgroundShells` (default `true`): new pi-interactive-shell sessions start in the background instead of opening their overlay over the chat; they appear in the Terminals tab, where Enter attaches. The panel rewrites the agent's `interactive_shell` launch to `mode: "dispatch", background: true` (pi-interactive-shell allows background only for dispatch). An `interactive` or `hands-free` launch also gets `handsFree.autoExitOnQuiet: false` unless the agent set it, so a session waiting quietly for input (a password prompt) is not ended. Calls on existing sessions, monitors, and launches already in the background are unchanged. TUI sessions only.
+- **↓** opens the panel when the editor is empty, focused, and jobs exist. Other keys always stay with the editor.
+- Tabs are ordered by their provider's `order` (default 100).
+- The panel removes the widgets it replaces — pi-interactive-shell's `bg-sessions` background session list. They return when their extension reinstalls them and the panel is gone.
+- New pi-interactive-shell sessions start in the background instead of opening their overlay over the chat; they appear in the Terminals tab, where Enter attaches. The panel rewrites the agent's `interactive_shell` launch to `mode: "dispatch", background: true` (pi-interactive-shell allows background only for dispatch). An `interactive` or `hands-free` launch also gets `handsFree.autoExitOnQuiet: false` unless the agent set it, so a session waiting quietly for input (a password prompt) is not ended. Calls on existing sessions, monitors, and launches already in the background are unchanged. TUI sessions only.
 
 ## Sources
 
@@ -50,9 +37,9 @@ The panel does not replace pi-interactive-shell's interactive overlay: a session
 
 ## Built-in bridges
 
-Two bridges ship with the panel so it is useful the moment it loads. Each is a normal provider of the protocol below and doubles as a reference implementation for other authors (see `bridges/`). Both are gated by the config file's `bridges` fields and poll their package about once a second only while the panel's session runs; a bridge whose package is not loaded publishes nothing.
+Two bridges ship with the panel so it is useful the moment it loads. Each is a normal provider of the protocol below and doubles as a reference implementation for other authors (see `bridges/`). Both poll their package about once a second only while the panel's session runs; a bridge whose package is not loaded publishes nothing.
 
-Both bridges read package internals — the RPC channel, the runs-directory layout, the `globalThis` manager key, `/attach` — which their packages do not guarantee as APIs. That is why they live here as opt-in bridges rather than in a public package: the recommended integration for any other package is to publish the protocol itself, as in the example below.
+Both bridges read package internals — the RPC channel, the runs-directory layout, the `globalThis` manager key, `/attach` — which their packages do not guarantee as APIs. That is why they live here as bridges rather than in a public package: the recommended integration for any other package is to publish the protocol itself, as in the example below.
 
 ## background-jobs protocol (v1)
 

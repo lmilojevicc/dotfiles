@@ -92,7 +92,6 @@ export class Panel {
 	private notice: string | undefined;
 
 	private readonly registry: BackgroundJobsRegistry;
-	private readonly tabOrder: () => Record<string, number>;
 	private readonly theme: PanelTheme;
 	private readonly actions: PanelActions;
 	readonly state: PanelState;
@@ -102,7 +101,6 @@ export class Panel {
 
 	constructor(
 		registry: BackgroundJobsRegistry,
-		tabOrder: () => Record<string, number>,
 		theme: PanelTheme,
 		state: PanelState,
 		actions: PanelActions,
@@ -111,14 +109,13 @@ export class Panel {
 		clock: PanelClock = { frame: () => 0, now: () => Date.now() },
 	) {
 		this.registry = registry;
-		this.tabOrder = tabOrder;
 		this.theme = theme;
 		this.state = state;
 		this.actions = actions;
 		this.done = done;
 		this.requestRender = requestRender;
 		this.clock = clock;
-		const tabs = registry.tabs(tabOrder());
+		const tabs = registry.tabs();
 		if (!tabs.some((tab) => tab.id === state.tabId))
 			state.tabId = (
 				tabs.find((tab) => tab.jobs.some((job) => job.status === "running")) ?? tabs[0]
@@ -126,7 +123,7 @@ export class Panel {
 	}
 
 	private tabs(): Tab[] {
-		return this.registry.tabs(this.tabOrder());
+		return this.registry.tabs();
 	}
 
 	private currentTab(tabs: Tab[]): Tab | undefined {

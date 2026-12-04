@@ -324,35 +324,3 @@ test("a stale lock from a crashed session is replaced instead of blocking saves 
 	assert.deepEqual(JSON.parse(readFileSync(f.global, "utf8")), { showAll: true });
 	assert.deepEqual(readdirSync(f.agent), ["todo-config.json"]);
 });
-
-test("the pre-rename tasks-config.json is read while todo-config.json does not exist", (t) => {
-	const f = fixture(t);
-	const legacy = join(f.agent, "tasks-config.json");
-	writeFileSync(legacy, JSON.stringify({ maxVisible: 4, future: { kept: true } }));
-	assert.equal(loadGlobalTasksConfig(f.agent).maxVisible, 4);
-
-	// The first save carries the old settings, unrelated keys included, into the new file and leaves the old one alone.
-	saveGlobalTasksConfig({ showAll: true }, f.agent);
-	assert.deepEqual(JSON.parse(readFileSync(f.global, "utf8")), {
-		maxVisible: 4,
-		future: { kept: true },
-		showAll: true,
-	});
-	assert.deepEqual(JSON.parse(readFileSync(legacy, "utf8")), {
-		maxVisible: 4,
-		future: { kept: true },
-	});
-
-	// From then on the old file is ignored.
-	writeFileSync(legacy, JSON.stringify({ maxVisible: 9 }));
-	assert.equal(loadGlobalTasksConfig(f.agent).maxVisible, 4);
-	assert.deepEqual(readdirSync(f.agent).sort(), ["tasks-config.json", "todo-config.json"]);
-});
-
-test("a malformed pre-rename file falls back to defaults and does not block saving the new one", (t) => {
-	const f = fixture(t);
-	writeFileSync(join(f.agent, "tasks-config.json"), "{ not json\n");
-	assert.deepEqual(loadGlobalTasksConfig(f.agent), DEFAULT_TASKS_CONFIG);
-	saveGlobalTasksConfig({ showAll: true }, f.agent);
-	assert.deepEqual(JSON.parse(readFileSync(f.global, "utf8")), { showAll: true });
-});

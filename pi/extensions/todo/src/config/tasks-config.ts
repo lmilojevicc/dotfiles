@@ -35,8 +35,6 @@ export const DEFAULT_TASKS_CONFIG: TaskDisplayConfig = {
 
 /** The global settings file in the agent dir. */
 export const CONFIG_FILE = "todo-config.json";
-/** Its name before the extension was renamed from tasks to todo; read only while the new file does not exist. */
-export const LEGACY_CONFIG_FILE = "tasks-config.json";
 
 const DISPLAY_KEYS = [
 	"collapseCompleted",
@@ -171,19 +169,8 @@ export function normalizeTasksConfig(value: JsonObject): TaskDisplayConfig {
 	return { ...DEFAULT_TASKS_CONFIG, ...normalized, glyphs: normalized.glyphs ?? {} };
 }
 
-function exists(path: string): boolean {
-	try {
-		lstatSync(path);
-		return true;
-	} catch (error) {
-		if (isMissing(error)) return false;
-		throw error;
-	}
-}
-
 export function loadGlobalTasksConfig(agentDir = getAgentDir()): TaskDisplayConfig {
-	const path = join(agentDir, CONFIG_FILE);
-	return normalizeTasksConfig(readObject(exists(path) ? path : join(agentDir, LEGACY_CONFIG_FILE)));
+	return normalizeTasksConfig(readObject(join(agentDir, CONFIG_FILE)));
 }
 
 function assertSafeDirectory(canonicalDirectory: string): void {
@@ -223,10 +210,7 @@ export function saveGlobalTasksConfig(
 	// each persist their own row and the later rename silently discards the other session's change.
 	const release = acquireLock(`${path}${LOCK_SUFFIX}`);
 	try {
-		// The first save carries the legacy file's settings over; the legacy file is left untouched.
-		const legacy = join(canonicalDirectory, LEGACY_CONFIG_FILE);
-		const existing =
-			exists(path) || !exists(legacy) ? readExistingObject(path) : readObject(legacy);
+		const existing = readExistingObject(path);
 		const next: JsonObject = { ...existing };
 		for (const key of DISPLAY_KEYS) {
 			if (config[key] === undefined) continue;

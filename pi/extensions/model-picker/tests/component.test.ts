@@ -10,7 +10,7 @@ import {
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 import { ModelPickerComponent } from "../component.ts";
-import { favoriteKey, legacyFavoriteKey, toggleFavorite } from "../favorites.ts";
+import { favoriteKey, toggleFavorite } from "../favorites.ts";
 import { model, keys, plainTheme } from "./fixtures.ts";
 
 const up = "\x1b[A",
@@ -305,19 +305,17 @@ test("resize before repaint disables confirmation and navigation until the new f
 	assert.deepEqual(selected, [entries[1]]);
 });
 
-const legacyKey = legacyFavoriteKey;
-
-test("legacy favorites order, distinct current marker and opening preferences", () => {
+test("saved favorites order, distinct current marker and opening preferences", () => {
 	for (const [favorites, current, expected] of [
-		[["beta/other", "alpha/shared"], entries[1], entries[2]],
-		[["beta/other", "beta/shared"], entries[1], entries[1]],
+		[['["beta","other"]', '["alpha","shared"]'], entries[1], entries[2]],
+		[['["beta","other"]', '["beta","shared"]'], entries[1], entries[1]],
 		[["missing/model"], entries[1], entries[1]],
 		[["missing/model"], undefined, entries[0]],
 	] as const) {
 		const { component } = setup({ favorites, current });
 		assert.equal(component.getSelectedModel(), expected);
 		const rows = component.render(100).filter((line) => /\/(shared|other)/.test(line));
-		if (favorites[0] === "beta/other") {
+		if (favorites[0] === '["beta","other"]') {
 			assert.match(rows[0], /★.*beta\/other/);
 			assert.match(rows[1], /★/);
 			assert.match(rows.join("\n"), /\* beta\/shared/);
@@ -326,11 +324,11 @@ test("legacy favorites order, distinct current marker and opening preferences", 
 });
 
 test("add/remove/readd stars retain highlighted tuple, query and provider without reorder", () => {
-	let saved = ["unavailable/model", "alpha/shared"];
+	let saved = ["unavailable/model", '["alpha","shared"]'];
 	const { component } = setup({
 		favorites: saved,
 		onToggleFavorite: (item) => {
-			const id = legacyKey(item);
+			const id = favoriteKey(item);
 			saved = saved.includes(id) ? saved.filter((value) => value !== id) : [...saved, id];
 			return saved;
 		},
@@ -353,7 +351,7 @@ test("add/remove/readd stars retain highlighted tuple, query and provider withou
 		assert.equal(/› ★\* shared/.test(render), favorite);
 		assert.doesNotMatch(render, /beta\/shared/);
 	}
-	assert.deepEqual(saved, ["unavailable/model", "alpha/shared", "beta/shared"]);
+	assert.deepEqual(saved, ["unavailable/model", '["alpha","shared"]', '["beta","shared"]']);
 });
 
 test("failed favorite toggle never changes stars, highlight, query or scope; browsing and save still work", () => {
@@ -444,7 +442,7 @@ for (const action of ["up", "down", "pageUp", "pageDown", "confirm", "cancel"])
 test("simplified rows omit repeated scope, headings, names, capabilities, prices and tutorials", () => {
 	const { component } = setup({
 		scoped: true,
-		favorites: ["beta/shared"],
+		favorites: ['["beta","shared"]'],
 		onToggleFavorite: () => [],
 	});
 	const all = component.render(100).join("\n");
@@ -473,7 +471,7 @@ test("minimum layout preserves scope/session, cursor, visible row and save/cance
 		getHeight: () => 4,
 		scoped: true,
 		favoriteError: "Favorites: read-only",
-		favorites: ["beta/shared"],
+		favorites: ['["beta","shared"]'],
 	});
 	const lines = component.render(20);
 	assert.match(lines[0], /All \[session\]/);
@@ -500,15 +498,16 @@ test("one stored favorite stars one model even when provider/ID joins collide", 
 		[true, false],
 		"the tuple names exactly one catalogue model",
 	);
-	// A pre-tuple entry keeps starring both, but removing one no longer removes the other.
+	// Both starred as tuples: removing one leaves the other.
 	writeFileSync(
 		join(root, "model-favorites.json"),
-		JSON.stringify({ favorites: [legacyKey(nested)] }),
+		JSON.stringify({ favorites: [favoriteKey(nested), favoriteKey(flat)] }),
 	);
 	const { component } = setup({
 		models: [nested, flat],
-		favorites: [legacyKey(nested)],
-		onToggleFavorite: (item) => toggleFavorite(item, root, [nested, flat]),
+		favorites: [favoriteKey(nested), favoriteKey(flat)],
+		current: nested,
+		onToggleFavorite: (item) => toggleFavorite(item, root),
 	});
 	component.render(100);
 	assert.deepEqual(rows(component).map(star), [true, true]);

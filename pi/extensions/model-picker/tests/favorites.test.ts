@@ -4,13 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-	favoriteIdentities,
-	favoriteKey,
-	legacyFavoriteKey,
-	readFavorites,
-	toggleFavorite,
-} from "../favorites.ts";
+import { favoriteIdentities, favoriteKey, readFavorites, toggleFavorite } from "../favorites.ts";
 
 const chosen = { provider: "beta", id: "vendor/model" };
 function fixture(t: test.TestContext) {
@@ -24,7 +18,6 @@ test("absent store is empty without creating files; toggles append/remove/readd 
 	assert.deepEqual(readFavorites(root), { data: {}, favorites: [] });
 	assert.deepEqual(fs.readdirSync(root), []);
 	assert.equal(favoriteKey(chosen), '["beta","vendor/model"]');
-	assert.equal(legacyFavoriteKey(chosen), "beta/vendor/model");
 	assert.deepEqual(toggleFavorite(chosen, root), [favoriteKey(chosen)]);
 	toggleFavorite({ provider: "alpha", id: "shared" }, root);
 	assert.deepEqual(toggleFavorite(chosen, root), [
@@ -98,7 +91,7 @@ test("read-only favorites load but cannot be replaced; unreadable file remains i
 	const bytes = '{"favorites":["beta/vendor/model"]}\n';
 	fs.writeFileSync(path, bytes);
 	fs.chmodSync(path, 0o444);
-	assert.deepEqual(readFavorites(root).favorites, [legacyFavoriteKey(chosen)]);
+	assert.deepEqual(readFavorites(root).favorites, ["beta/vendor/model"]);
 	assert.throws(() => toggleFavorite(chosen, root), /read-only/);
 	assert.equal(fs.readFileSync(path, "utf8"), bytes);
 	if (process.getuid?.() !== 0) {
@@ -163,37 +156,28 @@ test("unwritable directory fails a new toggle without creating a store", (t) => 
 });
 
 test("tuple identities stay distinct when provider/ID joins collide", (t) => {
-	const { root, path } = fixture(t);
+	const { root } = fixture(t);
 	const nested = { provider: "openrouter", id: "vendor/model" },
 		flat = { provider: "openrouter/vendor", id: "model" };
-	const models = [nested, flat];
 	assert.notEqual(favoriteKey(nested), favoriteKey(flat));
-	assert.equal(legacyFavoriteKey(nested), legacyFavoriteKey(flat));
-	// A pre-tuple entry cannot be split, so it names both; removing one keeps the other starred.
-	fs.writeFileSync(path, JSON.stringify({ favorites: [legacyFavoriteKey(nested)] }));
-	assert.deepEqual(
-		favoriteIdentities([legacyFavoriteKey(nested)], models),
-		new Map([
-			[favoriteKey(nested), 0],
-			[favoriteKey(flat), 0],
-		]),
-	);
-	assert.deepEqual(toggleFavorite(nested, root, models), [favoriteKey(flat)]);
-	assert.deepEqual(JSON.parse(fs.readFileSync(path, "utf8")).favorites, [favoriteKey(flat)]);
-	// Tuple entries then toggle independently, whichever side of the slash they sit on.
-	assert.deepEqual(toggleFavorite(flat, root, models), []);
-	assert.deepEqual(toggleFavorite(flat, root, models), [favoriteKey(flat)]);
-	assert.deepEqual(toggleFavorite(nested, root, models), [favoriteKey(flat), favoriteKey(nested)]);
-	assert.deepEqual(toggleFavorite(nested, root, models), [favoriteKey(flat)]);
+	// Tuple entries toggle independently, whichever side of the slash they sit on.
+	assert.deepEqual(toggleFavorite(flat, root), [favoriteKey(flat)]);
+	assert.deepEqual(toggleFavorite(nested, root), [favoriteKey(flat), favoriteKey(nested)]);
+	assert.deepEqual(toggleFavorite(flat, root), [favoriteKey(nested)]);
+	assert.deepEqual(favoriteIdentities([favoriteKey(nested)]), new Map([[favoriteKey(nested), 0]]));
 });
 
-test("unresolvable legacy entries are preserved but rank nothing", (t) => {
+test("non-tuple entries are preserved but rank nothing", (t) => {
 	const { root, path } = fixture(t);
-	fs.writeFileSync(path, JSON.stringify({ favorites: ["outside/model", "[broken"] }));
-	assert.deepEqual(favoriteIdentities(readFavorites(root).favorites, [chosen]), new Map());
-	assert.deepEqual(toggleFavorite(chosen, root), ["outside/model", "[broken", favoriteKey(chosen)]);
+	fs.writeFileSync(path, JSON.stringify({ favorites: ["beta/vendor/model", "[broken"] }));
+	assert.deepEqual(favoriteIdentities(readFavorites(root).favorites), new Map());
+	assert.deepEqual(toggleFavorite(chosen, root), [
+		"beta/vendor/model",
+		"[broken",
+		favoriteKey(chosen),
+	]);
 	assert.deepEqual(JSON.parse(fs.readFileSync(path, "utf8")).favorites, [
-		"outside/model",
+		"beta/vendor/model",
 		"[broken",
 		favoriteKey(chosen),
 	]);

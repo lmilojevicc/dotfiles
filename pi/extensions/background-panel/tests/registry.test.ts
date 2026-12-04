@@ -63,14 +63,10 @@ describe("background-jobs registry", () => {
 		assert.equal(changes, 3);
 	});
 
-	it("lets config tab order override the provider order", () => {
+	it("orders tabs by the provider order", () => {
 		const registry = new BackgroundJobsRegistry();
 		publish(registry, "bash", shellTab, [{ id: "1", title: "x", status: "running" }]);
 		publish(registry, "agents", agentTab, [{ id: "a", title: "y", status: "running" }]);
-		assert.deepEqual(
-			registry.tabs({ shell: 5 }).map((tab) => tab.id),
-			["shell", "subagents"],
-		);
 		assert.deepEqual(
 			registry.tabs().map((tab) => tab.id),
 			["subagents", "shell"],

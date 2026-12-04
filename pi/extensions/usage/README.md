@@ -21,7 +21,7 @@ A provider gets a tab when its credentials are **present**, not when they are re
 - Bar: 10 cells, `Math.round(used / 10)` filled.
 - Unknown values show `?%` with an empty bar.
 - Snapshots keep the raw, unrounded provider value (for example `99.6`, or `140`) for future threshold logic. Only the display rounds and clamps.
-- Reset countdowns use the codex-enhanced short form: `~42m`, `~3h`, `~2d 4h`, `~now`, `reset ?`.
+- Reset countdowns use a short form: `~42m`, `~3h`, `~2d 4h`, `~now`, `reset ?`.
 
 ## Providers
 
@@ -46,7 +46,7 @@ A provider gets a tab when its credentials are **present**, not when they are re
 - If `window_minutes` and `limit_window_seconds` disagree, the window length becomes unknown.
 - A lone weekly window moves to the second slot.
 
-Unlike codex-enhanced, Spark buckets are not filtered out.
+Spark buckets are not filtered out.
 
 **OpenCode Go.** Pi's resolved inference key is sent as `Bearer`, and only when the resolved origin is the official `https://opencode.ai`. Any other origin fails before the key is sent. The parser accepts `{usage:{rolling|weekly|monthly:{status, percent, resetsAt}}}` and the snake_case variants. All three windows always render. An unknown shape, a missing window or an unknown `status` shows `?%` with a note instead of failing. `rate-limited` windows keep their value and add a note.
 

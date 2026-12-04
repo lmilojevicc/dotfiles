@@ -26,6 +26,7 @@ import {
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 import { extensionFixture, keys, model } from "./fixtures.ts";
+import { favoriteKey } from "../favorites.ts";
 
 const extensionPath = fileURLToPath(new URL("../index.ts", import.meta.url));
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -183,7 +184,7 @@ test("real loaded command switches and saves to isolated global settings with ho
 	const root = mkdtempSync(join(tmpdir(), "model-picker-command-"));
 	isolateAgentDir(t, root);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
-	const favoriteBytes = '{"favorites":["beta/shared"],"extra":true}\n';
+	const favoriteBytes = `${JSON.stringify({ favorites: [favoriteKey(model("beta", "shared"))], extra: true })}\n`;
 	writeFileSync(join(root, "model-favorites.json"), favoriteBytes);
 	const loaded = await discoverAndLoadExtensions([extensionFixture(root)], root, root);
 	assert.deepEqual(loaded.errors, []);
@@ -274,7 +275,7 @@ test("real dark/light themes keep highlighted Unicode rows and Input cursor with
 						current: long,
 						scoped: true,
 						theme,
-						favorites: [`${long.provider}/${long.id}`],
+						favorites: [favoriteKey(long)],
 						favoriteError,
 						onToggleFavorite: () => [],
 						keybindings,
@@ -325,7 +326,7 @@ for (const name of ["dark", "light"])
 							const component = new ModelPickerComponent({
 								models: [target, other],
 								current: current ? target : undefined,
-								favorites: favorite ? ["p/target"] : [],
+								favorites: favorite ? ['["p","target"]'] : [],
 								scoped: false,
 								vimMode,
 								theme,
@@ -390,8 +391,8 @@ for (const name of ["dark", "light"])
 						}
 	});
 
-test("real open restores legacy order inside session catalogue; toggles reread disk and reopen reflects changes", async (t) => {
-	const root = mkdtempSync(join(tmpdir(), "picker-legacy-open-"));
+test("real open restores saved order inside session catalogue; toggles reread disk and reopen reflects changes", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "picker-saved-open-"));
 	isolateAgentDir(t, root);
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const path = join(root, "model-favorites.json");
@@ -401,7 +402,7 @@ test("real open restores legacy order inside session catalogue; toggles reread d
 	writeFileSync(
 		path,
 		JSON.stringify({
-			favorites: ["outside/model", "beta/vendor/shared", "alpha/vendor/shared"],
+			favorites: ["outside/model", '["beta","vendor/shared"]', '["alpha","vendor/shared"]'],
 			extra: [1],
 		}),
 	);
@@ -439,7 +440,7 @@ test("real open restores legacy order inside session catalogue; toggles reread d
 	assert.doesNotMatch(component.render(100).join("\n"), /outside/);
 	writeFileSync(
 		path,
-		JSON.stringify({ favorites: ["outside/model", "beta/vendor/shared"], extra: [2] }),
+		JSON.stringify({ favorites: ["outside/model", '["beta","vendor/shared"]'], extra: [2] }),
 	);
 	component.handleInput("\x06");
 	assert.equal(component.getSelectedModel(), b);
@@ -450,7 +451,10 @@ test("real open restores legacy order inside session catalogue; toggles reread d
 	});
 	component.handleInput("\x1b");
 	await running;
-	writeFileSync(path, JSON.stringify({ favorites: ["alpha/vendor/shared", "beta/vendor/shared"] }));
+	writeFileSync(
+		path,
+		JSON.stringify({ favorites: ['["alpha","vendor/shared"]', '["beta","vendor/shared"]'] }),
+	);
 	const reopened = command("", { ...context, model: b } as never);
 	assert.equal(
 		component.getSelectedModel(),

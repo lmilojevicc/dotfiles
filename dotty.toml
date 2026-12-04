@@ -111,6 +111,9 @@ links = [
 	# (its `file` setting) and injects it for non-worker threads only. Shared files: [packages.agents].
 	{ source = "model-instructions.json", target = "~/.pi/agent-bb/model-instructions.json" },
 	{ source = "auto-compact.json", target = "~/.pi/agent-bb/auto-compact.json" },
+	# pi-permission-system reads <agentDir>/extensions/pi-permission-system/config.json; plain Pi gets it
+	# through the extensions link above, BB needs its own (deny rules and the yolo authorizer chain).
+	{ source = "extensions/pi-permission-system/config.json", target = "~/.pi/agent-bb/extensions/pi-permission-system/config.json" },
 ]
 
 [packages.posting]

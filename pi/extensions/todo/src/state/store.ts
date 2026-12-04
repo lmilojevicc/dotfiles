@@ -5,9 +5,6 @@ export interface Slot {
 	snapshot: TaskSnapshot;
 	pendingHumanRevision?: number;
 	announcedRevision: number;
-	migrationWarning?: string;
-	/** A branch marker already follows the replayed legacy snapshot, so the notice was shown. */
-	migrationAnnounced?: boolean;
 }
 
 const slots = new Map<string, Slot>();
@@ -66,19 +63,6 @@ export function markAnnounced(id: string, revision: number): void {
 	if ((slot.pendingHumanRevision ?? 0) <= slot.announcedRevision)
 		slot.pendingHumanRevision = undefined;
 	slots.set(id, slot);
-}
-
-export function takeMigrationWarning(id: string): string | undefined {
-	const slot = slots.get(id);
-	if (!slot?.migrationWarning) return undefined;
-	const warning = slot.migrationWarning;
-	delete slot.migrationWarning;
-	return warning;
-}
-
-export function markMigrationAnnounced(id: string): void {
-	const slot = slots.get(id);
-	if (slot) slot.migrationAnnounced = true;
 }
 
 export function resetStore(): void {

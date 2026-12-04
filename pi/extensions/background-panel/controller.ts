@@ -4,9 +4,8 @@
  * a timeout, opens the panel and the output view through `ctx.ui.custom`, hides the widgets the
  * panel replaces, and publishes the count line through `ctx.ui.setStatus("background-jobs", …)`
  * (zentui-status-bridge can move it into the zentui editor border as `$jobs`). Rendering lives in
- * panel.ts/output-view.ts; data in registry.ts/protocol.ts; the JSON file it reads is documented
- * in config.ts. Outside a TUI session it installs none of this: no key handler, no widget, no
- * status, nothing republished.
+ * panel.ts/output-view.ts; data in registry.ts/protocol.ts. Outside a TUI session it installs none
+ * of this: no key handler, no widget, no status, nothing republished.
  *
  * The panel's one animation clock lives here: a 500 ms timer that runs only while the panel or the
  * output view is open and at least one job runs. Each tick advances the braille spinner frame of
@@ -29,7 +28,6 @@ import {
 	BACKGROUND_JOBS_PROTOCOL_VERSION,
 	BACKGROUND_JOBS_SNAPSHOT_EVENT,
 } from "./protocol.ts";
-import type { BackgroundPanelOpenKey } from "./config.ts";
 import { OutputView } from "./output-view.ts";
 import {
 	Panel,
@@ -45,17 +43,12 @@ export const BACKGROUND_PANEL_STATUS_KEY = "background-jobs";
 /** Widgets the panel replaces while active: pi-interactive-shell's list of background sessions. */
 const REPLACED_WIDGETS = ["bg-sessions"];
 const WIDGET_KEY = "background-panel";
+/** The key that opens the panel on an empty, focused editor. */
+const OPEN_KEY = "down";
 /** How long the panel waits for an action reply before showing an error. */
 export const BACKGROUND_JOBS_ACTION_TIMEOUT_MS = 3000;
 /** One animation frame per tick, as pi-subagents' widget animates its spinners. */
 export const BACKGROUND_PANEL_CLOCK_MS = 500;
-
-/** The config fields the controller reads (config.ts resolves and validates them). */
-export interface BackgroundPanelRuntimeConfig {
-	openKey: BackgroundPanelOpenKey;
-	tabOrder: Record<string, number>;
-	hideNativeWidgets: boolean;
-}
 
 /** The animation clock's time source; tests inject a fake, the default uses the globals. */
 export interface AnimationScheduler {
@@ -103,7 +96,6 @@ function markdownTheme(): MarkdownTheme | undefined {
 export class BackgroundPanelController {
 	private readonly registry: BackgroundJobsRegistry;
 	private readonly events: EventBus | undefined;
-	private readonly getConfig: () => BackgroundPanelRuntimeConfig;
 	private readonly scheduler: AnimationScheduler;
 	private ctx: ExtensionContext | undefined;
 	private tui: FocusableTui | undefined;
@@ -111,7 +103,6 @@ export class BackgroundPanelController {
 	private installed = false;
 	private readonly panelState: PanelState = { showInactive: false };
 	private open = false;
-	private announced = false;
 	private summary: string | undefined;
 	private statusShown: string | undefined;
 	private nextRequestId = 0;
@@ -127,12 +118,10 @@ export class BackgroundPanelController {
 	constructor(
 		events: EventBus | undefined,
 		registry: BackgroundJobsRegistry,
-		getConfig: () => BackgroundPanelRuntimeConfig,
 		scheduler: AnimationScheduler = globalScheduler(),
 	) {
 		this.events = events;
 		this.registry = registry;
-		this.getConfig = getConfig;
 		this.scheduler = scheduler;
 		this.registry.onChange(() => this.registryChanged());
 		if (!events) return;
@@ -150,7 +139,6 @@ export class BackgroundPanelController {
 	startSession(ctx: ExtensionContext): void {
 		this.uninstall();
 		this.ctx = isTuiContext(ctx) ? ctx : undefined;
-		this.announced = false;
 		this.registry.clear();
 		if (!this.ctx) return;
 		this.install(this.ctx);
@@ -170,7 +158,6 @@ export class BackgroundPanelController {
 		for (const request of this.pending.values()) clearTimeout(request.timer);
 		this.pending.clear();
 		this.open = false;
-		this.announced = false;
 		this.summary = undefined;
 		this.activeRender = undefined;
 		if (this.statusShown !== undefined) {
@@ -188,7 +175,7 @@ export class BackgroundPanelController {
 	/** pi-interactive-shell can reinstall its widget any time; hide it again on the next agent run. */
 	suppressReplacedWidgets(ctx?: ExtensionContext): void {
 		const current = ctx ?? this.ctx;
-		if (!current || !this.getConfig().hideNativeWidgets) return;
+		if (!current) return;
 		for (const key of REPLACED_WIDGETS) {
 			try {
 				current.ui.setWidget(key, undefined);
@@ -265,8 +252,7 @@ export class BackgroundPanelController {
 
 	/** Announces on the capability channel when a session starts, so providers republish. */
 	private announceCapability(): void {
-		this.announced = this.isComponentActive();
-		if (!this.events || !this.announced) return;
+		if (!this.events || !this.isComponentActive()) return;
 		this.events.emit(BACKGROUND_JOBS_CAPABILITY_EVENT, {
 			supported: true,
 			active: true,
@@ -285,7 +271,7 @@ export class BackgroundPanelController {
 	}
 
 	private registryChanged(): void {
-		this.summary = backgroundJobsSummary(this.registry.tabs(this.getConfig().tabOrder));
+		this.summary = backgroundJobsSummary(this.registry.tabs());
 		this.syncStatus();
 		this.syncClock();
 	}
@@ -330,7 +316,7 @@ export class BackgroundPanelController {
 
 	private handleKey(data: string): { consume: true } | undefined {
 		if (this.open || !this.isComponentActive()) return undefined;
-		if (isKeyRelease(data) || !matchesKey(data, this.getConfig().openKey)) return undefined;
+		if (isKeyRelease(data) || !matchesKey(data, OPEN_KEY)) return undefined;
 		const ctx = this.ctx;
 		if (!ctx || ctx.ui.getEditorText() !== "" || !this.editorHasFocus()) return undefined;
 		if (!this.registry.hasJobs()) return undefined;
@@ -357,7 +343,6 @@ export class BackgroundPanelController {
 					const panelTheme = theme as unknown as PanelTheme;
 					const panel = new Panel(
 						this.registry,
-						() => this.getConfig().tabOrder,
 						panelTheme,
 						this.panelState,
 						{
@@ -393,9 +378,7 @@ export class BackgroundPanelController {
 				}
 				if (result?.kind !== "output") return;
 				const { job, tabId } = result;
-				const noun =
-					this.registry.tabs(this.getConfig().tabOrder).find((tab) => tab.id === tabId)?.noun[0] ??
-					"job";
+				const noun = this.registry.tabs().find((tab) => tab.id === tabId)?.noun[0] ?? "job";
 				const title = `${noun[0].toUpperCase()}${noun.slice(1)} output`;
 				await ctx.ui.custom<void>(
 					(tui, theme, _keys, done) => {

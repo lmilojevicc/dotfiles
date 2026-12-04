@@ -82,7 +82,7 @@ export class BackgroundJobsRegistry {
 	}
 
 	/** Every tab with at least one source, in order, with each source's jobs arranged as trees. */
-	tabs(tabOrder: Record<string, number> = {}): Tab[] {
+	tabs(): Tab[] {
 		const tabs = new Map<string, Tab>();
 		for (const [source, snapshot] of this.sources) {
 			let tab = tabs.get(snapshot.tab.id);
@@ -91,12 +91,12 @@ export class BackgroundJobsRegistry {
 					id: snapshot.tab.id,
 					label: snapshot.tab.label,
 					noun: [...snapshot.tab.noun] as [string, string],
-					order: tabOrder[snapshot.tab.id] ?? snapshot.tab.order ?? 100,
+					order: snapshot.tab.order ?? 100,
 					jobs: [],
 				};
 				tabs.set(tab.id, tab);
 			} else {
-				tab.order = Math.min(tab.order, tabOrder[snapshot.tab.id] ?? snapshot.tab.order ?? 100);
+				tab.order = Math.min(tab.order, snapshot.tab.order ?? 100);
 			}
 			tab.jobs.push(
 				...snapshot.jobs.map((entry) => ({

@@ -1,21 +1,11 @@
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	realpathSync,
-	renameSync,
-	statSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import {
 	CustomEditor,
+	type ExtensionCommandContext,
 	type AppKeybinding,
 	type ExtensionAPI,
-	type ExtensionCommandContext,
 	type ExtensionUIContext,
 	type KeybindingsManager,
 	type Theme,
@@ -38,7 +28,6 @@ const DEFAULT_TIMEOUT_MS = 2000;
 const DEFAULT_CANCEL_KEYS = ["escape", "ctrl+c"];
 const CONFIG_ENV_VAR = "PI_PREFIX_KEYBINDS_CONFIG";
 const HELP_KEY = "?";
-const VSTACK_MODAL_LOCK_SYMBOL = Symbol.for("vstack.pi.modal-lock");
 
 type NativeActionInfo = {
 	description: string;
@@ -210,10 +199,6 @@ type RuntimeState = {
 	warnings: string[];
 };
 
-type VstackModalLock = {
-	depth: number;
-};
-
 type PrefixEditor = EditorComponent & {
 	actionHandlers?: Map<AppKeybinding, () => void>;
 	dispose?: () => void;
@@ -289,21 +274,6 @@ function resetLiveEditors(): void {
 	liveEditors.clear();
 }
 
-function acquireVstackModalLock(): () => void {
-	const host = globalThis as unknown as Record<PropertyKey, unknown>;
-	const existing = host[VSTACK_MODAL_LOCK_SYMBOL] as VstackModalLock | undefined;
-	const lock = existing && typeof existing.depth === "number" ? existing : { depth: 0 };
-	host[VSTACK_MODAL_LOCK_SYMBOL] = lock;
-	lock.depth += 1;
-
-	let released = false;
-	return () => {
-		if (released) return;
-		released = true;
-		lock.depth = Math.max(0, lock.depth - 1);
-	};
-}
-
 function isPrefixAction(action: string): action is PrefixAction {
 	return Object.prototype.hasOwnProperty.call(PREFIX_ACTIONS, action);
 }
@@ -348,10 +318,6 @@ const NAMED_KEY_IDS = new Set([
 	"f12",
 ]);
 const KEY_MODIFIERS = ["ctrl", "shift", "alt", "super"];
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 /**
  * Describe why `key` cannot be pressed in Pi, or return undefined when it is a usable key id.
@@ -410,13 +376,11 @@ function closeActionIds(action: string): PrefixAction[] {
 		.map((candidate) => candidate.id);
 }
 
-function unknownActionMessage(action: string): string {
+function unknownActionHint(action: string): string {
 	const suggestions = closeActionIds(action);
-	const hint =
-		suggestions.length > 0
-			? `Did you mean ${suggestions.map((id) => `"${id}"`).join(" or ")}?`
-			: "Run /prefix-keybinds actions to list the supported actions.";
-	return `Unknown prefix action "${action}". ${hint}`;
+	return suggestions.length > 0
+		? `did you mean ${suggestions.map((id) => `"${id}"`).join(" or ")}?`
+		: "run /prefix-keybinds actions to list the supported actions";
 }
 
 function bindingFromAction(key: string, action: PrefixAction): ResolvedBinding {
@@ -455,10 +419,6 @@ function resolvedFromMutable(config: MutableConfig): ResolvedConfig {
 	};
 }
 
-function defaultResolvedConfig(): ResolvedConfig {
-	return resolvedFromMutable(defaultMutableConfig());
-}
-
 function parseJsonConfig(text: string): RawConfig {
 	return JSON.parse(text) as RawConfig;
 }
@@ -477,16 +437,6 @@ function configPaths(cwd: string): string[] {
 	if (envPath) paths.push(isAbsolute(envPath) ? envPath : resolve(cwd, envPath));
 
 	return [...new Set(paths)];
-}
-
-function configWritePath(cwd: string, loadedPaths: string[]): string {
-	const envPath = process.env[CONFIG_ENV_VAR];
-	if (envPath) return isAbsolute(envPath) ? envPath : resolve(cwd, envPath);
-
-	const projectPath = projectConfigPath(cwd);
-	if (existsSync(projectPath)) return projectPath;
-
-	return loadedPaths.at(-1) ?? globalConfigPath();
 }
 
 function readRawConfigs(
@@ -563,7 +513,7 @@ function applyRawConfig(config: MutableConfig, raw: RawConfig, source: string, w
 		const action = typeof rawBinding === "string" ? rawBinding : rawBinding.action;
 		if (!isPrefixAction(action)) {
 			warnings.push(
-				`${source}: ignored ${normalizedKey} -> ${String(action)} because it is not a supported prefix action`,
+				`${source}: ignored ${normalizedKey} -> ${String(action)} because it is not a supported prefix action; ${unknownActionHint(String(action))}`,
 			);
 			continue;
 		}
@@ -621,154 +571,8 @@ function ensureState(cwd: string): RuntimeState {
 	return loadState(cwd);
 }
 
-function rawConfigFromResolved(config: ResolvedConfig): RawConfig {
-	const bindings: Record<string, RawBinding> = {};
-	for (const binding of config.bindings) {
-		const nativeDescription = PREFIX_ACTIONS[binding.action].description;
-		bindings[binding.key] =
-			binding.label === binding.key && binding.description === nativeDescription
-				? binding.action
-				: {
-						action: binding.action,
-						label: binding.label,
-						description: binding.description,
-					};
-	}
-
-	return {
-		prefixKey: config.prefixKey,
-		timeoutMs: config.timeoutMs,
-		showHelp: config.showHelp,
-		cancelKeys: config.cancelKeys,
-		replaceDefaults: true,
-		bindings,
-	};
-}
-
-/**
- * What a command changed. Persisting only the change (never the merged view) keeps the other config
- * layers authoritative: writing every merged value plus `replaceDefaults` into one file would shadow
- * the global/project/environment files for good after a single `/prefix-keybinds set`.
- */
-type ConfigChange =
-	| { kind: "prefix"; prefixKey: string }
-	| { kind: "binding"; key: string; action: PrefixAction }
-	| { kind: "unbind"; key: string }
-	| { kind: "replace"; config: ResolvedConfig };
-
-function readRawConfigFile(path: string): RawConfig {
-	if (!existsSync(path)) return {};
-
-	const text = readFileSync(path, "utf8");
-	if (!text.trim()) return {};
-
-	const parsed = parseJsonConfig(text) as unknown;
-	if (!isPlainObject(parsed)) throw new Error(`${path} does not contain a JSON object`);
-	return parsed as RawConfig;
-}
-
-function bindingsOf(raw: RawConfig): Record<string, RawBinding> {
-	return raw.bindings && typeof raw.bindings === "object" && !Array.isArray(raw.bindings)
-		? { ...raw.bindings }
-		: {};
-}
-
-function applyConfigChange(raw: RawConfig, change: ConfigChange): RawConfig {
-	switch (change.kind) {
-		case "prefix":
-			return { ...raw, prefixKey: change.prefixKey };
-		case "binding": {
-			const bindings = bindingsOf(raw);
-			bindings[change.key] = change.action;
-			return { ...raw, bindings };
-		}
-		case "unbind": {
-			// `false` removes the binding from the merge, including a value inherited from a default
-			// or a lower-precedence file.
-			const bindings = bindingsOf(raw);
-			bindings[change.key] = false;
-			return { ...raw, bindings };
-		}
-		case "replace":
-			return rawConfigFromResolved(change.config);
-	}
-}
-
-function writeRawConfig(configPath: string, raw: RawConfig): void {
-	// Write through a symlink (dotty links the config from dotfiles): renaming onto the link
-	// itself would replace it with a plain file and the change would never reach the repo.
-	let path = configPath;
-	try {
-		path = realpathSync(configPath);
-	} catch {
-		// A new file has nothing to resolve yet.
-	}
-	const temporaryPath = `${path}.${process.pid}.${globalThis.crypto.randomUUID()}.tmp`;
-	mkdirSync(dirname(path), { recursive: true });
-	let existingMode: number | undefined;
-	try {
-		existingMode = statSync(path).mode & 0o777;
-	} catch {
-		// New files retain writeFileSync's previous default permissions, subject to umask.
-	}
-	try {
-		writeFileSync(temporaryPath, `${JSON.stringify(raw, null, 2)}\n`, {
-			encoding: "utf8",
-			mode: existingMode ?? 0o666,
-		});
-		if (existingMode !== undefined) chmodSync(temporaryPath, existingMode);
-		renameSync(temporaryPath, path);
-	} catch (error) {
-		try {
-			unlinkSync(temporaryPath);
-		} catch {
-			// The temporary file may not have been created.
-		}
-		throw error;
-	}
-}
-
-function persistConfig(cwd: string, config: ResolvedConfig, change: ConfigChange): string {
-	const path = configWritePath(cwd, config.loadedPaths);
-	const raw =
-		change.kind === "replace"
-			? rawConfigFromResolved(change.config)
-			: applyConfigChange(readRawConfigFile(path), change);
-	writeRawConfig(path, raw);
-	// Re-read so the in-memory merge matches the layers the written file now takes part in.
-	loadState(cwd);
-	return path;
-}
-
-function withBinding(config: ResolvedConfig, key: string, action: PrefixAction): ResolvedConfig {
-	const normalizedKey = key.trim();
-	const binding = bindingFromAction(normalizedKey, action);
-	const bindings = [...config.bindings];
-	const existingIndex = bindings.findIndex((candidate) => candidate.key === normalizedKey);
-	if (existingIndex >= 0) bindings[existingIndex] = binding;
-	else bindings.push(binding);
-	return { ...config, bindings };
-}
-
-function withoutBinding(config: ResolvedConfig, key: string): ResolvedConfig {
-	return { ...config, bindings: config.bindings.filter((binding) => binding.key !== key) };
-}
-
-function formatMapping(binding: ResolvedBinding): string {
-	return `${binding.key} → ${binding.action} — ${binding.description}`;
-}
-
 function formatAction(action: PrefixAction): string {
 	return `${action} — ${PREFIX_ACTIONS[action].description}`;
-}
-
-function parseFormattedAction(value: string | undefined): PrefixAction | undefined {
-	const action = value?.split(" — ")[0]?.trim();
-	return action && isPrefixAction(action) ? action : undefined;
-}
-
-function parseFormattedMappingKey(value: string | undefined): string | undefined {
-	return value?.split(" → ")[0]?.trim() || undefined;
 }
 
 class PrefixCommandPaletteComponent implements Component {
@@ -883,13 +687,16 @@ class PrefixCommandPaletteComponent implements Component {
 		const end = Math.min(start + maxVisible, this.config.bindings.length);
 
 		const heading = `${accent(title)}${" ".repeat(Math.max(1, inner - visibleWidth(title) - visibleWidth(count)))}${dim(count)}`;
+		const keyWidth = Math.max(
+			...this.config.bindings.map((binding) => visibleWidth(binding.label)),
+		);
 		const lines = [top, row(heading), divider()];
 		for (let index = start; index < end; index += 1) {
 			const binding = this.config.bindings[index];
 			if (!binding) continue;
 			const selected = index === this.selected;
 			const marker = selected ? "›" : " ";
-			const key = accent(binding.key.padEnd(8));
+			const key = accent(binding.label.padEnd(keyWidth));
 			const action = dim(binding.action);
 			const text = `${marker} ${key} ${binding.description} — ${action}`;
 			lines.push(row(selected ? theme.bold(text) : text, selected));
@@ -923,7 +730,6 @@ async function showPrefixCommandPalette(
 	if (prefixPaletteOpen) return;
 
 	prefixPaletteOpen = true;
-	const releaseModalLock = acquireVstackModalLock();
 	try {
 		const selected = await ui.custom<ResolvedBinding | undefined>(
 			(tui, theme, _keybindings, done) =>
@@ -941,7 +747,6 @@ async function showPrefixCommandPalette(
 		if (selected && onSelect) onSelect(selected);
 	} finally {
 		prefixPaletteOpen = false;
-		releaseModalLock();
 	}
 }
 
@@ -949,197 +754,21 @@ async function showNativeActionsModal(ui: ExtensionUIContext) {
 	await ui.select("Pi/prefix actions", prefixActionIds().map(formatAction));
 }
 
-function saveConfig(
-	ctx: ExtensionCommandContext,
-	config: ResolvedConfig,
-	change: ConfigChange,
-): string | undefined {
-	try {
-		const path = persistConfig(ctx.cwd, config, change);
-		ctx.ui.notify(`Saved prefix keybindings to ${path}`, "info");
-		return path;
-	} catch (error) {
-		ctx.ui.notify(
-			`Could not save prefix keybindings: ${error instanceof Error ? error.message : String(error)}`,
-			"error",
-		);
-		return undefined;
-	}
-}
-
-async function chooseNativeAction(ctx: ExtensionCommandContext): Promise<PrefixAction | undefined> {
-	return parseFormattedAction(
-		await ctx.ui.select("Choose Pi/prefix action", prefixActionIds().map(formatAction)),
-	);
-}
-
-async function configurePrefix(ctx: ExtensionCommandContext) {
-	const state = ensureState(ctx.cwd);
-	const nextPrefix = (
-		await ctx.ui.input("Prefix key", `Current: ${state.config.prefixKey}`)
-	)?.trim();
-	if (!nextPrefix) return;
-
-	const problem = keyIdProblem(nextPrefix);
-	if (problem) {
-		ctx.ui.notify(`Prefix key not saved: ${problem}`, "warning");
-		return;
-	}
-
-	const nextConfig = { ...state.config, prefixKey: nextPrefix };
-	saveConfig(ctx, nextConfig, { kind: "prefix", prefixKey: nextPrefix });
-}
-
-async function configureSetBinding(
-	ctx: ExtensionCommandContext,
-	keyArg?: string,
-	actionArg?: string,
-) {
-	const state = ensureState(ctx.cwd);
-	const key =
-		keyArg?.trim() || (await ctx.ui.input("Key after prefix", "m, alt+m, ctrl+p, ..."))?.trim();
-	if (!key) return;
-
-	if (key === HELP_KEY) {
-		ctx.ui.notify(`${state.config.prefixKey} ${HELP_KEY} is reserved for prefix help`, "warning");
-		return;
-	}
-
-	const keyProblem = keyIdProblem(key);
-	if (keyProblem) {
-		ctx.ui.notify(`Key not saved: ${keyProblem}`, "warning");
-		return;
-	}
-
-	const requestedAction = actionArg?.trim();
-	let action: PrefixAction | undefined;
-	if (requestedAction) {
-		// An explicitly given action is never replaced by a picker: the same typo in a config file is
-		// reported instead of silently ignored, and a stray dialog cannot appear in scripted use.
-		if (!isPrefixAction(requestedAction)) {
-			ctx.ui.notify(unknownActionMessage(requestedAction), "warning");
-			return;
-		}
-		action = requestedAction;
-	} else {
-		action = await chooseNativeAction(ctx);
-	}
-	if (!action) return;
-
-	const nextConfig = withBinding(state.config, key, action);
-	saveConfig(ctx, nextConfig, { kind: "binding", key, action });
-}
-
-async function configureRemoveBinding(ctx: ExtensionCommandContext, keyArg?: string) {
-	const state = ensureState(ctx.cwd);
-	const key =
-		keyArg?.trim() ||
-		parseFormattedMappingKey(
-			await ctx.ui.select("Remove mapping", state.config.bindings.map(formatMapping)),
-		);
-	if (!key) return;
-
-	const nextConfig = withoutBinding(state.config, key);
-	saveConfig(ctx, nextConfig, { kind: "unbind", key });
-}
-
-async function configureReset(ctx: ExtensionCommandContext) {
-	const confirmed = await ctx.ui.confirm(
-		"Reset prefix keybindings",
-		"Replace your prefix keybindings with the defaults?",
-	);
-	if (!confirmed) return;
-
-	const nextConfig = {
-		...defaultResolvedConfig(),
-		loadedPaths: ensureState(ctx.cwd).config.loadedPaths,
-	};
-	// A reset is the one write that replaces the whole layer, so it keeps `replaceDefaults`.
-	saveConfig(ctx, nextConfig, { kind: "replace", config: nextConfig });
-}
-
-async function configureWizard(ctx: ExtensionCommandContext) {
-	const choice = await ctx.ui.select("Configure prefix keybindings", [
-		"Show mappings",
-		"Set prefix key",
-		"Add/update mapping",
-		"Remove mapping",
-		"List actions",
-		"Reset defaults",
-	]);
-
-	switch (choice) {
-		case "Show mappings":
-			await showPrefixCommandPalette(ctx.ui, ensureState(ctx.cwd).config);
-			break;
-		case "Set prefix key":
-			await configurePrefix(ctx);
-			break;
-		case "Add/update mapping":
-			await configureSetBinding(ctx);
-			break;
-		case "Remove mapping":
-			await configureRemoveBinding(ctx);
-			break;
-		case "List actions":
-			await showNativeActionsModal(ctx.ui);
-			break;
-		case "Reset defaults":
-			await configureReset(ctx);
-			break;
-	}
-}
-
 async function handlePrefixCommand(args: string, ctx: ExtensionCommandContext) {
-	const [subcommand = "show", ...rest] = args.trim().split(/\s+/).filter(Boolean);
-	const state = ensureState(ctx.cwd);
+	const [subcommand = "show"] = args.trim().split(/\s+/).filter(Boolean);
 
 	switch (subcommand) {
 		case "show":
 		case "list":
 		case "help":
-			await showPrefixCommandPalette(ctx.ui, state.config);
-			break;
-		case "config":
-		case "configure":
-			await configureWizard(ctx);
+			await showPrefixCommandPalette(ctx.ui, ensureState(ctx.cwd).config);
 			break;
 		case "actions":
 			await showNativeActionsModal(ctx.ui);
 			break;
-		case "prefix": {
-			const requestedPrefix = rest[0];
-			if (!requestedPrefix) {
-				await configurePrefix(ctx);
-				break;
-			}
-
-			const problem = keyIdProblem(requestedPrefix);
-			if (problem) {
-				ctx.ui.notify(`Prefix key not saved: ${problem}`, "warning");
-				break;
-			}
-
-			saveConfig(
-				ctx,
-				{ ...state.config, prefixKey: requestedPrefix },
-				{ kind: "prefix", prefixKey: requestedPrefix },
-			);
-			break;
-		}
-		case "set":
-			await configureSetBinding(ctx, rest[0], rest[1]);
-			break;
-		case "unset":
-		case "remove":
-			await configureRemoveBinding(ctx, rest[0]);
-			break;
-		case "reset":
-			await configureReset(ctx);
-			break;
 		default:
 			ctx.ui.notify(
-				"Usage: /prefix-keybinds [show|config|actions|prefix <key>|set <key> <action>|unset <key>|reset]",
+				`Usage: /prefix-keybinds [show|actions]. Edit ${globalConfigPath()} to change bindings; it reloads on change.`,
 				"warning",
 			);
 	}
@@ -1147,58 +776,112 @@ async function handlePrefixCommand(args: string, ctx: ExtensionCommandContext) {
 
 function commandCompletions(prefix: string) {
 	const args = prefix.trimStart().split(/\s+/);
-	if (args.length <= 1) {
-		const commands = ["show", "config", "actions", "prefix", "set", "unset", "reset"];
-		return commands
-			.filter((command) => command.startsWith(args[0] ?? ""))
-			.map((command) => ({ value: command, label: command }));
-	}
-
-	if (args[0] === "set" && args.length >= 3) {
-		const actionPrefix = args.at(-1) ?? "";
-		return prefixActionIds()
-			.filter((action) => action.startsWith(actionPrefix))
-			.map((action) => ({ value: action, label: action }));
-	}
-
-	return null;
+	if (args.length > 1) return null;
+	return ["show", "actions"]
+		.filter((command) => command.startsWith(args[0] ?? ""))
+		.map((command) => ({ value: command, label: command }));
 }
 
-function hintText(ui: ExtensionUIContext, config: ResolvedConfig): string {
-	const prefix = ui.theme.fg("accent", config.prefixKey);
-	if (!config.showHelp) return `${prefix} prefix`;
+type HintTheme = Pick<Theme, "fg" | "bold">;
 
-	const hints = [
-		`${ui.theme.fg("accent", HELP_KEY)} help`,
-		...config.bindings.map(
-			(binding) => `${ui.theme.fg("accent", binding.label)} ${binding.description}`,
+const HINT_GAP = 3;
+const HINT_PAD = 1;
+// More columns are used only while every description keeps at least this many cells.
+const HINT_MIN_DESCRIPTION = 20;
+
+function displayKey(key: string): string {
+	return key === "escape" ? "esc" : key;
+}
+
+/** Right-pad plain text to `width`, clipping it with an ellipsis when it is longer. */
+function fit(value: string, width: number): string {
+	let clipped = value;
+	if (visibleWidth(value) > width) {
+		clipped = "";
+		for (const character of value) {
+			if (visibleWidth(`${clipped}${character}`) > width - 1) break;
+			clipped += character;
+		}
+		clipped = `${clipped.trimEnd()}…`;
+	}
+	return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
+}
+
+/**
+ * The hint panel shown below the editor while the prefix is armed: a title rule with the prefix key
+ * and the help/cancel keys, then the bindings in aligned columns (read top to bottom) that fit `width`.
+ */
+function renderPrefixHints(theme: HintTheme, config: ResolvedConfig, width: number): string[] {
+	const accent = (value: string) => theme.fg("accent", value);
+	const muted = (value: string) => theme.fg("muted", value);
+	const dim = (value: string) => theme.fg("dim", value);
+	const pad = " ".repeat(HINT_PAD);
+	const inner = Math.max(1, width - HINT_PAD * 2);
+	const clip = (line: string) => truncateToWidth(line, width, "…");
+
+	const cancel = displayKey(config.cancelKeys[0] ?? "escape");
+	const rightParts: Array<[string, string]> = config.showHelp
+		? [
+				[HELP_KEY, "help"],
+				[cancel, "cancel"],
+			]
+		: [[cancel, "cancel"]];
+	const rightPlain = rightParts.map(([key, word]) => `${key} ${word}`).join("  ");
+	const right = rightParts.map(([key, word]) => `${accent(key)} ${dim(word)}`).join("  ");
+	const title = theme.bold(accent(config.prefixKey));
+	const ruleWidth = inner - visibleWidth(config.prefixKey) - visibleWidth(rightPlain) - 2;
+	const lines = [
+		clip(
+			ruleWidth >= 1
+				? `${pad}${title} ${dim("─".repeat(ruleWidth))} ${right}`
+				: `${pad}${title}  ${right}`,
 		),
-	].join(ui.theme.fg("muted", " · "));
-	return `${prefix} prefix: ${hints}`;
-}
-
-function activeWidgetLines(ui: ExtensionUIContext, config: ResolvedConfig): string[] {
-	const accent = (value: string) => ui.theme.fg("accent", value);
-	const dim = (value: string) => ui.theme.fg("dim", value);
-	const muted = (value: string) => ui.theme.fg("muted", value);
-	const visibleBindings = config.bindings.slice(0, 8);
-	const mappings = visibleBindings
-		.map((binding) => `${accent(binding.label)} ${binding.description}`)
-		.join(muted(" · "));
-	const overflow =
-		config.bindings.length > visibleBindings.length
-			? muted(` · +${config.bindings.length - visibleBindings.length}`)
-			: "";
-
-	return [
-		`${accent("PREFIX ACTIVE")} ${dim("(")}${accent(config.prefixKey)}${dim(")")} ${muted("— waiting for next key")}`,
-		`${accent(HELP_KEY)} help${muted(" · ")}${mappings}${overflow}${muted(" · esc cancel")}`,
 	];
+	if (!config.showHelp || config.bindings.length === 0) return lines;
+
+	const bindings = config.bindings;
+	const keyWidth = Math.max(...bindings.map((binding) => visibleWidth(binding.label)));
+	const longest = Math.max(...bindings.map((binding) => visibleWidth(binding.description)));
+	const wanted = keyWidth + 2 + Math.min(longest, HINT_MIN_DESCRIPTION);
+	let columns = 1;
+	for (let candidate = bindings.length; candidate > 1; candidate -= 1) {
+		if ((inner - HINT_GAP * (candidate - 1)) / candidate >= wanted) {
+			columns = candidate;
+			break;
+		}
+	}
+	const rows = Math.ceil(bindings.length / columns);
+	// Spread leftover rows evenly instead of leaving the last column nearly empty.
+	columns = Math.ceil(bindings.length / rows);
+	const cellWidth = Math.floor((inner - HINT_GAP * (columns - 1)) / columns);
+	const descriptionWidth = Math.max(1, cellWidth - keyWidth - 2);
+
+	for (let row = 0; row < rows; row += 1) {
+		const cells: string[] = [];
+		for (let column = 0; column < columns; column += 1) {
+			const binding = bindings[column * rows + row];
+			if (!binding) continue;
+			const key = accent(fit(binding.label, keyWidth));
+			cells.push(`${key}  ${muted(fit(binding.description, descriptionWidth))}`);
+		}
+		lines.push(clip(`${pad}${cells.join(" ".repeat(HINT_GAP))}`.trimEnd()));
+	}
+	return lines;
 }
 
 function showPrefixActiveState(ui: ExtensionUIContext, config: ResolvedConfig) {
-	ui.setStatus(STATUS_KEY, hintText(ui, config));
-	ui.setWidget(ACTIVE_WIDGET_KEY, activeWidgetLines(ui, config), { placement: "belowEditor" });
+	const accent = (value: string) => ui.theme.fg("accent", value);
+	const dim = (value: string) => ui.theme.fg("dim", value);
+	const help = config.showHelp ? ` ${dim("·")} ${accent(HELP_KEY)} ${dim("help")}` : "";
+	ui.setStatus(STATUS_KEY, `${accent(config.prefixKey)} ${dim("…")}${help}`);
+	ui.setWidget(
+		ACTIVE_WIDGET_KEY,
+		(_tui, theme) => ({
+			invalidate() {},
+			render: (width: number) => renderPrefixHints(theme, config, width),
+		}),
+		{ placement: "belowEditor" },
+	);
 }
 
 function clearPrefixActiveState(ui: ExtensionUIContext) {
@@ -1339,14 +1022,13 @@ function patchWithPrefix(
 
 export const __testing = Object.freeze({
 	configLoadCount: () => configLoadCount,
-	configWritePath,
 	ensureState,
 	installEditorLayer,
 	isPrefixAction,
 	keyIdProblem,
 	loadConfig,
 	patchWithPrefix,
-	persistConfig,
+	renderPrefixHints,
 	resetLiveEditors,
 });
 
@@ -1363,14 +1045,9 @@ export default function (pi: ExtensionAPI) {
 		return handled;
 	};
 	pi.registerCommand("prefix-keybinds", {
-		description: "Show or configure prefix keybindings",
+		description: "Show prefix keybindings or the actions they can map",
 		getArgumentCompletions: commandCompletions,
 		handler: handlePrefixCommand,
-	});
-
-	pi.registerCommand("prefix-keybinds-config", {
-		description: "Configure prefix keybindings interactively",
-		handler: async (_args, ctx) => configureWizard(ctx),
 	});
 
 	pi.on("session_start", (_event, ctx) => {
