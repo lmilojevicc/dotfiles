@@ -423,7 +423,7 @@ export class ModelPickerComponent implements Component, Focusable {
 			.join(theme.fg("dim", " · "));
 		const searchLabel = compactError
 			? theme.fg("warning", "Favorites error: ")
-			: theme.fg("accent", "› ");
+			: theme.fg("accent", "❯ ");
 		// The title and the search field share one line when the field keeps room to type;
 		// narrow pickers put the search on its own line.
 		const inline =

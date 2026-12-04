@@ -257,7 +257,7 @@ for (const height of [1, 2, 3, 4])
 				assert.equal(component.getQuery(), "");
 				assert.deepEqual(selected, []);
 			} else {
-				assert.ok(lines.some((line) => line.includes(CURSOR_MARKER) && line.includes("› ")));
+				assert.ok(lines.some((line) => line.includes(CURSOR_MARKER) && line.includes("❯ ")));
 				assert.match(lines.join("\n"), /›  \* beta\/shared/);
 				assert.match(lines.at(-1)!, /[Ee]nter.*save.*Esc close/);
 			}
