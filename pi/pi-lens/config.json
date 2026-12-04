@@ -23,5 +23,8 @@
     "effective_config": {
       "enabled": false
     }
+  },
+  "widget": {
+    "visible": false
   }
 }
