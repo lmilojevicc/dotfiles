@@ -7,7 +7,7 @@
   "packages": [
     "npm:pi-web-access",
     "npm:@ff-labs/pi-fff",
-    "npm:pi-mcp-adapter",
+    "npm:pi-lens",
     "npm:pi-antigravity",
     "npm:@gotgenes/pi-permission-system",
     "npm:@k3_2o/pi-secrets",
@@ -39,7 +39,6 @@
   "defaultTools": ["+codemode", "+find", "+grep", "+tool_search"],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
-    "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "7.0.1",
     "{\"source\":\"npm:@gotgenes/pi-permission-system\",\"scope\":\"user\"}": "42.0.0"
   }
 }

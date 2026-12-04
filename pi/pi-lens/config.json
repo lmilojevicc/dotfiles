@@ -1,0 +1,13 @@
+{
+  "lsp": {
+    "disabledServers": ["python"],
+    "servers": {
+      "pyrefly": {
+        "role": "language",
+        "command": "uvx",
+        "args": ["--from", "pyrefly==1.5.0", "pyrefly", "lsp"],
+        "extensions": [".py", ".pyi"]
+      }
+    }
+  }
+}

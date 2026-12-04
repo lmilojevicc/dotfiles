@@ -37,7 +37,7 @@ JSON has no comments, so they live here.
 - `compaction.buffer: "20%"` compacts at 80% of the model's window (background summarizing is on by
   default).
 - OpenCode v2 has no native LSP: a v1 `lsp` block is accepted but ignored. Diagnostics and language
-  servers come from the `mcp.servers.serena` entry.
+  servers come from the `mcp.servers.pi-lens` entry.
 - `permissions` start with the catch-all allow, then the denies, then the carve-out allows (each
   carve-out must come after the deny it overrides):
   - secret material on disk (read + edit): SSH/GPG/keyrings, cloud CLIs, package-registry tokens,
@@ -69,12 +69,13 @@ JSON has no comments, so they live here.
   - Guard: `tests/opencode-trim.sh`.
 - MCP servers:
   - `pi-web-access`: Pi's web stack (search, fetch).
-  - `serena`: code intelligence through the lean MCP proxy (pyrefly-strict + tsgo primaries). The
-    command is `lean-mcp serena-lean`: a bare name loads `scripts/lean-mcp-profiles/serena-lean.json`,
-    which runs Serena through `uvx`, so a machine needs only `uv` and no path is machine-specific.
-    Pi (`pi/mcp-adapter.json`) and Claude Code (`claude mcp add -s user serena -- lean-mcp serena-lean`) use
-    the same command. Kill stale serena MCP processes (or use `--standalone`) after config changes, since the background service reuses MCP
-    server processes across runs.
+  - `pi-lens`: code intelligence through pi-lens's MCP server (`npx -y -p pi-lens@4.5.3
+    pi-lens-mcp`; pinned, npx-cached after the first run, so no global install). pyrefly (Python,
+    the project's `pyrefly.toml` is honored) and the native TypeScript 7 server (tsgo, auto-detected
+    from the project's own `typescript@7`) are the language-server primaries. Pi runs the same engine
+    as a package and Claude Code uses the same MCP command (user scope in `~/.claude.json`). Kill
+    stale pi-lens MCP processes (or use `--standalone`) after config changes, since the background
+    service reuses MCP server processes across runs.
 - Plugins: OpenCode 2.4.2 loads every directory under `plugins/` in both profiles, whether or not
   `opencode.json` lists it (the list only carries options). A CLI-only plugin is removed from bb with a
   `"-<plugin id>"` entry in `bb/opencode.jsonc`; the id equals the directory name. Every plugin

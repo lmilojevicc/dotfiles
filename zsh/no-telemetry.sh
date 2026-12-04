@@ -35,9 +35,5 @@ export PI_TELEMETRY=0
 # huggingface_hub (used by `hf` and parakeet-mlx): sends library usage topics.
 export HF_HUB_DISABLE_TELEMETRY=1
 
-# Serena (MCP server): posts os/version/backend to oraios-software.de on start.
-# The check is an exact string comparison against "false".
-export SERENA_USAGE_REPORTING=false
-
 # DevPod CLI: contributes to loft-sh's telemetry agent.
 export DEVPOD_DISABLE_TELEMETRY=true

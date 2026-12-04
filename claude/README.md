@@ -69,17 +69,19 @@ Bash. Current count: 380 rules (190 paths × Read/Edit, plus the 8 tool names).
 `enabledPlugins` in `settings.json` is the list. Plugin scope is user scope, so the entry
 lives in the tracked file Claude Code itself edits.
 
-**Code intelligence is the Serena MCP layer** (see `scripts/lean-mcp-profiles/README.md`
-for the full design, benchmark numbers, and known trade-offs): a lean MCP server
-(`scripts/lean-mcp` + `serena-lean.json`) fronting Serena with pyrefly-strict (Python)
-and tsgo (TypeScript 7) as language-server primaries. Registered user-scope (machine state in
-`~/.claude.json`) with `claude mcp add -s user serena -- lean-mcp serena-lean`; the profile
-runs Serena through `uvx`, so nothing else needs installing.
+**Code intelligence is pi-lens**: the same engine Pi runs as a package, reached through
+pi-lens's own MCP server. Registered user-scope (machine state in `~/.claude.json`) with
+`claude mcp add -s user pi-lens -- npx -y -p pi-lens@4.5.3 pi-lens-mcp`; npx caches the
+pinned package after the first run. Language-server primaries: pyrefly (Python — the
+project's `pyrefly.toml` is honored, unlike the old Serena's bundled pyrefly 1.2.0 which
+failed to parse it) and the native TypeScript 7 server (tsgo), auto-detected from the
+project's own `typescript@7`.
 
 The former native LSP plugins (`gopls-lsp`, `rust-analyzer-lsp`, `typescript-lsp`,
 `pyright-lsp`) were uninstalled and are absent from `enabledPlugins`; cc-lens is
-explicitly disabled. Measured on a planted-error benchmark, Serena matched their
-accuracy with less cache traffic, and one surface serves every harness.
+explicitly disabled. On a planted-error benchmark (DeepSeek V4.1 Flash, n=3), pi-lens
+beat the previous Serena MCP layer on accuracy consistency, peak context, output
+tokens, and wall time. One engine now serves every harness.
 `cc-lens@skills-dir: false` stays explicit because skills-directory plugins load by
 default when linked.
 `.githooks/claude-plugins` still installs whatever `enabledPlugins` enables (the LSP

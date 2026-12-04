@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# serena-mcp guard: lean-mcp protocol negotiation (offline stub), profile home
-# expansion (offline), path-free harness entries, and the lean surface verified
-# live through uvx (no installed serena needed).
+# lean-mcp guard: protocol negotiation (offline stub) and profile home expansion
+# (offline). lean-mcp is a generic stdio proxy kept for ad-hoc upstreams; no harness
+# wires it anymore (pi-lens replaced the serena setup it fronted).
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-profile="$repo/scripts/lean-mcp-profiles/serena-lean.json"
 proxy="$repo/scripts/lean-mcp"
 
 fail=0
@@ -13,29 +12,7 @@ fail=0
   echo "lean-mcp proxy missing"
   fail=1
 }
-[ -f "$profile" ] || {
-  echo "profile missing"
-  fail=1
-}
-command -v uvx >/dev/null || {
-  echo "uvx missing (the profile runs serena through uvx)"
-  fail=1
-}
-# Harness entries name the profile, not a path, so they work on every machine.
-for cfg in "$repo/pi/mcp-adapter.json" "$repo/opencode/opencode.json"; do
-  grep -q '"lean-mcp", *"serena-lean"\|"args": *\["serena-lean"\]' "$cfg" || {
-    echo "$cfg: serena entry is not 'lean-mcp serena-lean'"
-    fail=1
-  }
-done
-[ -f "$repo/scripts/lean-mcp-profiles/serena-code-intel.yml" ] || {
-  echo "lean mode missing"
-  fail=1
-}
 
-# 1. Protocol negotiation, offline: a stub upstream answers server/discover with a
-# 2026-07-28 result, so a proxy that forwards the probe (or the client's revision)
-# lets the client negotiate an era whose result shapes this proxy does not build.
 if [ "$fail" -eq 0 ]; then
   python3 - "$proxy" <<'PY' || fail=1
 import json, pathlib, queue, subprocess, sys, tempfile, textwrap, threading, time
@@ -194,34 +171,5 @@ JSON
   }
 fi
 
-if [ "$fail" -eq 0 ]; then
-  # live probe: initialize + tools/list (line-delimited JSON-RPC), started the way the
-  # harnesses start it: a symlinked lean-mcp given the bare profile name.
-  probe=$(mktemp)
-  bindir=$(mktemp -d)
-  trap 'rm -f "$probe"; rm -rf "$bindir"' EXIT
-  ln -s "$proxy" "$bindir/lean-mcp"
-  {
-    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"guard","version":"0"}}}'
-    printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}'
-    printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
-  } | timeout 180 "$bindir/lean-mcp" serena-lean >"$probe" 2>/dev/null || true
-
-  tools=$(grep -o '"name":"[a-z_]*"' "$probe" | sort -u | wc -l)
-  serena_tools=$(grep -c '"name":"find_symbol"' "$probe" || true)
-  blocked=$(grep -c '"name":"initial_instructions"' "$probe" || true)
-  [ "$serena_tools" -ge 1 ] || {
-    echo "tools/list: find_symbol missing"
-    fail=1
-  }
-  [ "$tools" -ge 8 ] && [ "$tools" -le 10 ] || {
-    echo "tools/list: expected ~9 lean tools, got $tools"
-    fail=1
-  }
-  [ "$blocked" -eq 0 ] || {
-    echo "tools/list: initial_instructions still exposed"
-    fail=1
-  }
-  [ "$fail" -eq 0 ] && echo "serena-mcp: ok ($tools lean tools)"
-fi
+[ "$fail" -eq 0 ] && echo "lean-mcp: ok (negotiation + home expansion)"
 exit $fail

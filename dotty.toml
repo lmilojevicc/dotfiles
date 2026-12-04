@@ -95,8 +95,8 @@ links = [
 	{ source = "subagent.json", target = "~/.pi/agent/subagent.json" },
 	{ source = "model-instructions.json", target = "~/.pi/agent/model-instructions.json" },
 	{ source = "auto-compact.json", target = "~/.pi/agent/auto-compact.json" },
-	# MCP servers (Serena) in pi-mcp-adapter's own config, read from each agent dir; no machine paths inside.
-	{ source = "mcp-adapter.json", target = "~/.pi/agent/mcp-adapter.json" },
+	# pi-lens global config (pyrefly for Python, tsgo auto-detected per project), shared by every host that runs pi-lens.
+	{ source = "pi-lens/config.json", target = "~/.pi-lens/config.json" },
 	{ source = "themes", target = "~/.pi/agent/themes" },
 	{ source = "extensions", target = "~/.pi/agent/extensions" },
 	# BB runs Pi with PI_CODING_AGENT_DIR=~/.pi/agent-bb (set on bb.service).
@@ -111,7 +111,6 @@ links = [
 	# (its `file` setting) and injects it for non-worker threads only. Shared files: [packages.agents].
 	{ source = "model-instructions.json", target = "~/.pi/agent-bb/model-instructions.json" },
 	{ source = "auto-compact.json", target = "~/.pi/agent-bb/auto-compact.json" },
-	{ source = "mcp-adapter.json", target = "~/.pi/agent-bb/mcp-adapter.json" },
 ]
 
 [packages.posting]
@@ -130,7 +129,6 @@ links = [
 	{ source = "runner", target = "~/.local/bin/runner" },
 	{ source = "screenshot-mode", target = "~/.local/bin/screenshot-mode" },
 	{ source = "lean-mcp", target = "~/.local/bin/lean-mcp" },
-	{ source = "serena-lint-bootstrap", target = "~/.local/bin/serena-lint-bootstrap" },
 	{ source = "service-restart", target = "~/.local/bin/service-restart" },
 ]
 
