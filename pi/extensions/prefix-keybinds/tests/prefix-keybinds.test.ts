@@ -1,20 +1,15 @@
 import assert from "node:assert/strict";
 import {
-	chmodSync,
 	existsSync,
-	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	readdirSync,
 	rmSync,
-	statSync,
-	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import prefixKeybindsExtension, { __testing } from "../index.ts";
 import { __testing as focusTesting } from "../../terminal-focus-cursor/editor-focus.ts";
@@ -93,18 +88,6 @@ test("merges global, project, and environment config while validating values", (
 		assert.equal(warnings.length, 2);
 		assert.match(warnings[0] ?? "", /ignored x -> not.an.action .* not a supported prefix action/);
 		assert.match(warnings[1] ?? "", /ignored an empty binding key/);
-
-		assert.equal(__testing.configWritePath(cwd, config.loadedPaths), envPath);
-		delete process.env.PI_PREFIX_KEYBINDS_CONFIG;
-		assert.equal(__testing.configWritePath(cwd, config.loadedPaths), projectPath);
-		rmSync(projectPath);
-		assert.equal(
-			__testing.configWritePath(cwd, [join(root, "custom.json")]),
-			join(root, "custom.json"),
-		);
-		assert.equal(__testing.configWritePath(cwd, []), globalPath);
-		process.env.PI_PREFIX_KEYBINDS_CONFIG = "relative/config.json";
-		assert.equal(__testing.configWritePath(cwd, []), resolve(cwd, "relative/config.json"));
 	} finally {
 		if (originalHome === undefined) delete process.env.HOME;
 		else process.env.HOME = originalHome;
@@ -167,85 +150,6 @@ test("editor wrapper dispatches bindings and forwards ordinary input", () => {
 	assert.equal(dispatched, 1);
 	assert.equal(ui.notifications.length, 0);
 	patched.dispose?.();
-});
-
-test("persistence writes through a symlinked config instead of replacing the link", () => {
-	const root = mkdtempSync(join(tmpdir(), "prefix-keybinds-symlink-"));
-	try {
-		const real = join(root, "dotfiles", "prefix.json");
-		const link = join(root, "agent", "prefix.json");
-		mkdirSync(join(root, "dotfiles"));
-		mkdirSync(join(root, "agent"));
-		writeJson(real, { prefixKey: "ctrl+y" });
-		symlinkSync(real, link);
-		const next = { ...config(), loadedPaths: [link] };
-		__testing.persistConfig(
-			root,
-			{ ...next, prefixKey: "ctrl+x" },
-			{ kind: "prefix", prefixKey: "ctrl+x" },
-		);
-		assert.ok(lstatSync(link).isSymbolicLink(), "the link survives");
-		assert.deepEqual(JSON.parse(readFileSync(real, "utf8")), { prefixKey: "ctrl+x" });
-		assert.deepEqual(readdirSync(join(root, "agent")), ["prefix.json"]);
-		assert.deepEqual(readdirSync(join(root, "dotfiles")), ["prefix.json"]);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("atomic persistence preserves permissions and cleans failed temporary files", () => {
-	const root = mkdtempSync(join(tmpdir(), "prefix-keybinds-persist-"));
-	try {
-		const target = join(root, "prefix.json");
-		const existing = { prefixKey: "ctrl+y", timeoutMs: 1500 };
-		writeJson(target, existing);
-		chmodSync(target, 0o640);
-		const next = { ...config(), loadedPaths: [target] };
-		const previousUmask = process.umask(0o077);
-		try {
-			assert.equal(
-				__testing.persistConfig(
-					root,
-					{ ...next, prefixKey: "ctrl+x" },
-					{ kind: "prefix", prefixKey: "ctrl+x" },
-				),
-				target,
-			);
-		} finally {
-			process.umask(previousUmask);
-		}
-		assert.equal(
-			statSync(target).mode & 0o777,
-			0o640,
-			"existing mode survives a restrictive umask",
-		);
-		assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), {
-			...existing,
-			prefixKey: "ctrl+x",
-		});
-		assert.deepEqual(
-			readdirSync(root).filter((name) => name.includes(".tmp")),
-			[],
-		);
-
-		const blocked = join(root, "blocked.json");
-		mkdirSync(blocked);
-		writeFileSync(join(blocked, "old.txt"), "old content");
-		assert.throws(() =>
-			__testing.persistConfig(
-				root,
-				{ ...next, loadedPaths: [blocked] },
-				{ kind: "replace", config: next },
-			),
-		);
-		assert.equal(readFileSync(join(blocked, "old.txt"), "utf8"), "old content");
-		assert.deepEqual(
-			readdirSync(root).filter((name) => name.startsWith("blocked.json.") && name.endsWith(".tmp")),
-			[],
-		);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
 });
 
 test("managed editor layers replace stale closures without growing chains in either order", () => {
@@ -637,118 +541,6 @@ test(
 );
 
 test(
-	"configuration commands reject unusable keys before writing config",
-	withIsolatedHome(async (root) => {
-		const cwd = join(root, "project");
-		const projectPath = join(cwd, ".pi", "prefix-keybinds.json");
-		const globalPath = join(root, "home", ".pi", "agent", "prefix-keybinds.json");
-		const { commands } = registeredExtension();
-		const handler = commands.get("prefix-keybinds")?.handler;
-		assert.ok(handler);
-		const { ui, ctx } = fakeCommandUi(cwd);
-
-		await handler("prefix ctrl_+x", ctx as never);
-		assert.equal(existsSync(projectPath), false, "an unusable prefix is not persisted");
-		assert.match(
-			ui.notifications.at(-1)?.[0] ?? "",
-			/Prefix key not saved: .*not a key Pi can report/,
-		);
-
-		await handler("set foo app.clear", ctx as never);
-		assert.equal(existsSync(projectPath), false, "an unusable binding key is not persisted");
-		assert.match(ui.notifications.at(-1)?.[0] ?? "", /Key not saved: .*not a key Pi can report/);
-
-		await handler("prefix ctrl+q", ctx as never);
-		assert.equal(existsSync(projectPath), false);
-		assert.equal(JSON.parse(readFileSync(globalPath, "utf8")).prefixKey, "ctrl+q");
-	}),
-);
-
-test(
-	"an explicit but unknown action is reported instead of replaced by a picker",
-	withIsolatedHome(async (root) => {
-		const cwd = join(root, "project");
-		const projectPath = join(cwd, ".pi", "prefix-keybinds.json");
-		const globalPath = join(root, "home", ".pi", "agent", "prefix-keybinds.json");
-		const { commands } = registeredExtension();
-		const handler = commands.get("prefix-keybinds")?.handler;
-		assert.ok(handler);
-		const { ui, selects, ctx } = fakeCommandUi(cwd, { input: ["m"], select: ["app.clear"] });
-
-		await handler("set m pi.model-pikr", ctx as never);
-		assert.deepEqual(selects, [], "no dialog is opened for a mistyped action");
-		assert.match(ui.notifications.at(-1)?.[0] ?? "", /Unknown prefix action "pi.model-pikr"/);
-		assert.match(ui.notifications.at(-1)?.[0] ?? "", /pi\.model-picker/);
-		assert.equal(existsSync(projectPath), false, "nothing is written for an unknown action");
-
-		await handler("set m app.clear", ctx as never);
-		assert.equal(existsSync(projectPath), false);
-		assert.deepEqual(JSON.parse(readFileSync(globalPath, "utf8")), {
-			bindings: { m: "app.clear" },
-		});
-	}),
-);
-
-test(
-	"saving one binding writes only that change and leaves other config layers authoritative",
-	withIsolatedHome(async (root) => {
-		const cwd = join(root, "project");
-		const globalPath = join(root, "home", ".pi", "agent", "prefix-keybinds.json");
-		const projectPath = join(cwd, ".pi", "prefix-keybinds.json");
-		writeJson(globalPath, { prefixKey: "alt+g", timeoutMs: 1500, bindings: { a: "app.clear" } });
-		writeJson(projectPath, { bindings: { b: "app.suspend" } });
-
-		const loaded = __testing.loadConfig(cwd).config;
-		const changed = {
-			...loaded,
-			bindings: [
-				...loaded.bindings.filter((binding) => binding.key !== "z"),
-				{
-					key: "z",
-					label: "z",
-					description: "Exit when editor is empty",
-					action: "app.exit" as const,
-				},
-			],
-		};
-		__testing.persistConfig(cwd, changed, { kind: "binding", key: "z", action: "app.exit" });
-
-		assert.deepEqual(
-			JSON.parse(readFileSync(projectPath, "utf8")),
-			{ bindings: { b: "app.suspend", z: "app.exit" } },
-			"the project file receives the change only, without replaceDefaults or merged values",
-		);
-
-		writeJson(globalPath, { prefixKey: "ctrl+q", timeoutMs: 1500, bindings: { a: "app.clear" } });
-		const reloaded = __testing.loadConfig(cwd).config;
-		assert.equal(reloaded.prefixKey, "ctrl+q", "later edits of the global file still apply");
-		assert.equal(reloaded.timeoutMs, 1500, "global values are not shadowed by the project file");
-		assert.deepEqual(
-			reloaded.bindings
-				.filter((binding) => ["a", "b", "z"].includes(binding.key))
-				.map((binding) => `${binding.key} -> ${binding.action}`)
-				.sort(),
-			["a -> app.clear", "b -> app.suspend", "z -> app.exit"],
-		);
-
-		__testing.persistConfig(
-			cwd,
-			{ ...reloaded, bindings: reloaded.bindings.filter((binding) => binding.key !== "z") },
-			{
-				kind: "unbind",
-				key: "z",
-			},
-		);
-		assert.equal(JSON.parse(readFileSync(projectPath, "utf8")).bindings.z, false);
-		const afterUnbind = __testing.loadConfig(cwd).config;
-		assert.equal(
-			afterUnbind.bindings.some((binding) => binding.key === "z"),
-			false,
-		);
-	}),
-);
-
-test(
 	"config is parsed once per file change, not on every key press",
 	withIsolatedHome(async (root) => {
 		const cwd = join(root, "project");
@@ -797,4 +589,102 @@ test("session shutdown disarms a prefix layer left active", async () => {
 	} finally {
 		editor.dispose?.();
 	}
+});
+
+test(
+	"the command only shows bindings and never writes config",
+	withIsolatedHome(async (root) => {
+		const cwd = join(root, "project");
+		const globalPath = join(root, "home", ".pi", "agent", "prefix-keybinds.json");
+		const { commands } = registeredExtension();
+		assert.deepEqual([...commands.keys()], ["prefix-keybinds"]);
+		const handler = commands.get("prefix-keybinds")?.handler;
+		assert.ok(handler);
+		const { ui, ctx } = fakeCommandUi(cwd);
+
+		for (const args of ["prefix ctrl+q", "set m app.clear", "unset m", "reset", "config"]) {
+			await handler(args, ctx as never);
+			assert.match(
+				ui.notifications.at(-1)?.[0] ?? "",
+				/Usage: \/prefix-keybinds \[show\|actions\]/,
+			);
+		}
+		assert.equal(existsSync(globalPath), false);
+		assert.equal(existsSync(join(cwd, ".pi", "prefix-keybinds.json")), false);
+	}),
+);
+
+test(
+	"a mistyped action in a config file is reported with the closest action ids",
+	withIsolatedHome(async (root) => {
+		writeJson(join(root, "home", ".pi", "agent", "prefix-keybinds.json"), {
+			bindings: { m: "pi.model-pikr" },
+		});
+		const { warnings } = __testing.loadConfig(join(root, "project"));
+		assert.match(
+			warnings[0] ?? "",
+			/not a supported prefix action; did you mean "pi\.model-picker"/,
+		);
+	}),
+);
+
+const plainTheme = { fg: (_color: string, value: string) => value, bold: (value: string) => value };
+
+function hintConfig(overrides: Record<string, unknown> = {}) {
+	const descriptions: Array<[string, string]> = [
+		["m", "Browse models and save the global default"],
+		["r", "Reload extensions, skills, prompts, and themes"],
+		["n", "Start a new session"],
+		["l", "Resume a session"],
+		["g", "Open session tree"],
+		["f", "Fork current session"],
+		["e", "Open external editor"],
+	];
+	return {
+		...config(),
+		bindings: descriptions.map(([key, description]) => ({
+			key,
+			label: key,
+			description,
+			action: "app.clear" as const,
+		})),
+		...overrides,
+	};
+}
+
+test("prefix hints fit the width and align keys in columns", () => {
+	for (const width of [30, 60, 100, 140]) {
+		const lines = __testing.renderPrefixHints(plainTheme as never, hintConfig() as never, width);
+		for (const line of lines)
+			assert.ok(line.length <= width, `width ${width}: ${JSON.stringify(line)}`);
+		assert.match(lines[0] ?? "", /^ ctrl\+x /);
+		assert.match(lines[0] ?? "", /\? help {2}esc cancel/);
+		const body = lines.slice(1);
+		assert.ok(body.every((line) => line.startsWith(" ")));
+		const flat = body.join("\n");
+		for (const key of ["m", "r", "n", "l", "g", "f", "e"])
+			assert.match(flat, new RegExp(`(^| {3}| )${key}  `, "m"));
+	}
+
+	const narrow = __testing.renderPrefixHints(plainTheme as never, hintConfig() as never, 60);
+	assert.equal(narrow.length, 1 + 4, "two columns at 60 cells, read top to bottom");
+	assert.match(narrow[1] ?? "", /^ m {2}Browse models and save… {3,}g {2}Open session tree$/);
+	const wide = __testing.renderPrefixHints(plainTheme as never, hintConfig() as never, 140);
+	assert.ok(wide.length < narrow.length, "wider terminals use columns");
+	const starts = wide.slice(1).map((line) => line.indexOf("  ", 2));
+	assert.ok(
+		starts.every((start) => start === starts[0]),
+		"rows share column offsets",
+	);
+});
+
+test("prefix hints show only the title when showHelp is off", () => {
+	const lines = __testing.renderPrefixHints(
+		plainTheme as never,
+		hintConfig({ showHelp: false }) as never,
+		80,
+	);
+	assert.equal(lines.length, 1);
+	assert.doesNotMatch(lines[0] ?? "", /help/);
+	assert.match(lines[0] ?? "", /esc cancel/);
 });
