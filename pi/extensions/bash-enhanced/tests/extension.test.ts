@@ -1,6 +1,6 @@
 /**
  * End to end through a real Pi session: the faux model makes the tool calls, the extension replaces
- * the bash tool (with its `tasks` command), and real processes run. PI_BASH_WAIT_SECONDS is 1
+ * the bash tool, and real processes run. PI_BASH_WAIT_SECONDS is 1
  * (see tests/setup.mjs).
  */
 import assert from "node:assert/strict";
@@ -90,7 +90,7 @@ async function harness(
 			compaction: { enabled: false },
 			retry: { enabled: false },
 		}),
-		tools: ["bash", "tasks"],
+		tools: ["bash"],
 	});
 	await session.bindExtensions({ mode: options.mode ?? "rpc", uiContext: options.ui as never });
 	return {
@@ -105,15 +105,6 @@ async function harness(
 
 function bash(args: Record<string, unknown>): FauxResponseStep {
 	return fauxAssistantMessage(fauxToolCall("bash", args), { stopReason: "toolUse" });
-}
-
-function tasksTool(args: Record<string, unknown>): FauxResponseStep {
-	return fauxAssistantMessage(fauxToolCall("tasks", args), { stopReason: "toolUse" });
-}
-
-/** The model managing tasks: a `tasks` command in bash. */
-function tasks(command: string): FauxResponseStep {
-	return bash({ command: `tasks ${command}`.trim() });
 }
 
 function text(message: { content: unknown }): string {
@@ -192,7 +183,7 @@ test("a long command returns after the wait, and its exit wakes the agent with t
 		const [result] = toolResults(h.session);
 		assert.match(
 			text(result),
-			/^begin\n\nStill running after 1s, so it continues in the background as task 1 \(pid \d+\)\.\nYou get a message when it exits; keep working meanwhile\. `tasks output 1` shows its new output, `tasks wait 1` waits for it, `tasks stop 1` stops it\./,
+			/^begin\n\nStill running after 1s, so it continues in the background as task 1 \(pid (\d+)\)\.\nYou will be notified automatically when it exits, with its output\. Don't poll, sleep or read its log in a loop .*\nFull output: .*task-1\.log\. To stop it: `kill -- -\1`\.$/,
 		);
 		assert.equal(result.details.backgroundTask.id, 1);
 		assert.equal(result.details.backgroundTask.status, "running");
@@ -208,126 +199,64 @@ test("a long command returns after the wait, and its exit wakes the agent with t
 	}
 });
 
-test("run_in_background returns at once; `tasks` lists, reads, waits and stops, as bash commands, without a message", async () => {
+test("run_in_background returns at once; a task the model kills sends no message", async () => {
 	const structured: unknown[] = [];
+	const pid = () => (structured[0] as { pid: number }).pid;
 	const h = await harness(
 		[
 			bash({
-				command: "echo ready; sleep 1; echo tick; sleep 30",
+				command: "echo ready; sleep 30",
 				description: "Start the dev server",
 				run_in_background: "true",
 			}),
-			tasks(""),
-			tasks("wait 1 --timeout 1.5"),
-			tasks("output %1"),
-			bash({ command: "cd /tmp && tasks stop task-1" }),
-			tasks("list"),
-			tasks("output 7"),
-			tasks("stop 1"),
-			tasks("bogus"),
-			bash({ command: "tasks | head -1" }),
-			bash({ command: "echo first; tasks" }),
-			fauxAssistantMessage("Done."),
+			// `kill -0` only looks, so it leaves the task alone; the kill after it stops the whole group.
+			() => bash({ command: `kill -0 ${pid()}` }),
+			() => bash({ command: `kill -TERM -- -${pid()}` }),
+			fauxAssistantMessage("Stopped it."),
 		],
 		{ structuredResults: structured },
 	);
 	try {
 		const started = Date.now();
-		await h.session.prompt("start the server");
+		await h.session.prompt("start the server, then stop it");
 		const results = toolResults(h.session).map(text);
-		assert.match(results[0], /^ready\n\nCommand running in the background as task 1 \(pid \d+\)\./);
-		assert.deepEqual(structured[0], { ...(structured[0] as object), task_id: "1", running: true });
 		assert.match(
-			results[1],
-			/^1 {2}Start the dev server {2}running for \d+s {2}\(pid \d+, output .*task-1\.log\)\n$/,
+			results[0],
+			/^ready\n\nRunning in the background as task 1 \(pid \d+\)\.\nYou will be notified/,
 		);
-		// A wait that runs out says so and shows what is new; `ready` was already in the bash result.
+		assert.deepEqual(structured[0], {
+			...(structured[0] as object),
+			task_id: "1",
+			running: true,
+			exit_code: null,
+		});
+		assert.ok(Date.now() - started < 4000);
+		await until(() => !groupAlive(pid()));
+		await sleep(700);
+		assert.equal(h.calls(), 4);
+		assert.deepEqual(notices(h.session), [], "a task the model killed sends no message");
+		await h.session.prompt("/tasks");
 		assert.match(
-			results[2],
-			/^Waited 1\.5s; it keeps running\. End your turn and you will be re-invoked when it exits, or wait again\.\n\nTask 1 Start the dev server is still running \(for \d+s\)\.\nNew output:\ntick\nFull output: /,
+			notices(h.session).at(-1) ?? "",
+			/^1 {2}Start the dev server {2}was stopped after \d+s/,
 		);
-		assert.match(results[3], /\nNo new output since you last saw its output\.\n/);
-		assert.equal(results[4], "Stopped task 1 Start the dev server.\n");
-		assert.match(results[5], /^1 {2}Start the dev server {2}was stopped after \d+s/);
-		assert.match(results[6], /^tasks: no background task 7\n1 [\s\S]*Command exited with code 1$/);
-		assert.equal(toolResults(h.session)[6].isError, true);
-		assert.match(results[7], /^Task 1 Start the dev server already was stopped after \d+s\.\n$/);
-		assert.match(results[8], /^tasks: unknown command bogus\nusage: tasks /);
-		// Starting with `tasks` and going on is refused before anything runs; `tasks` later on reaches the stand-in.
-		assert.match(
-			results[9],
-			/^Not run: `tasks` works only as the tasks tool or as a bash command of its own/,
-		);
-		assert.equal(toolResults(h.session)[9].isError, true);
-		assert.match(results[10], /^first\ntasks: run the tasks tool, or the tasks command on its own/);
-		assert.ok(Date.now() - started < 6000);
-		await sleep(500);
-		assert.equal(h.calls(), 12);
-		assert.deepEqual(notices(h.session), []);
 	} finally {
 		await h.close();
 	}
 });
 
-test("a task waited for to its end sends no message, and its report names the command", async () => {
+test("the exit message names the description and the command", async () => {
 	const h = await harness([
 		bash({ command: "sleep 1.5; echo ok", description: "Check things" }),
-		tasks("wait 1"),
+		fauxAssistantMessage("Waiting."),
 		fauxAssistantMessage("Done."),
 	]);
 	try {
 		await h.session.prompt("run it");
-		const results = toolResults(h.session).map(text);
-		assert.match(results[0], /task 1/);
-		assert.match(
-			results[1],
-			/^Background task 1 Check things exited with code 0 after 2s\.\nCommand: `sleep 1\.5; echo ok`\nLast output:\nok\n/,
-		);
-		await sleep(500);
-		assert.equal(h.calls(), 3);
-		assert.deepEqual(notices(h.session), []);
-	} finally {
-		await h.close();
-	}
-});
-
-test("tasks wait exits with the task's own status, like the shell's wait", async () => {
-	const h = await harness([
-		bash({ command: "sleep 1.5; echo broken >&2; exit 3", is_background: true }),
-		tasks("wait 1"),
-		fauxAssistantMessage("Done."),
-	]);
-	try {
-		await h.session.prompt("go");
-		const [, waited] = toolResults(h.session);
-		assert.equal(waited.isError, true);
-		assert.match(
-			text(waited),
-			/^Background task 1 `sleep 1\.5; echo broken >&2; exit 3` exited with code 3 after \d+s\.\nLast output:\nbroken\n[\s\S]*Command exited with code 3$/,
-		);
-		assert.deepEqual(notices(h.session), []);
-	} finally {
-		await h.close();
-	}
-});
-
-test("a wait that an aborted turn gives up on still lets the task's message arrive", async () => {
-	const h = await harness([
-		bash({ command: "sleep 2; echo finished", run_in_background: true }),
-		tasks("wait 1"),
-		fauxAssistantMessage("Still building."),
-	]);
-	try {
-		const turn = h.session.prompt("build it");
-		await until(() => toolResults(h.session).length === 1);
-		await sleep(200);
-		await h.session.abort();
-		await turn;
-		assert.deepEqual(notices(h.session), []);
-		await until(() => notices(h.session).length === 1);
+		await until(() => h.calls() === 3 && h.session.isStreaming === false);
 		assert.match(
 			notices(h.session)[0],
-			/^Background task 1 `sleep 2; echo finished` exited with code 0 after \d+s\./,
+			/^Background task 1 Check things exited with code 0 after 2s\.\nCommand: `sleep 1\.5; echo ok`\nLast output:\nok\n/,
 		);
 	} finally {
 		await h.close();
@@ -357,10 +286,10 @@ test("a foreground sleep is refused, and the answer points at the running tasks"
 		);
 		assert.equal(results[0].isError, true);
 		assert.equal((structured[0] as { exit_code?: number }).exit_code, 1);
-		assert.match(text(results[1]), /Command running in the background as task 1/);
+		assert.match(text(results[1]), /Running in the background as task 1/);
 		assert.match(
 			text(results[2]),
-			/^Not run: `sleep 60`.*\nTo block until one is done, run `tasks wait <id>`.*Running: 1 `sleep 30`\./,
+			/^Not run: `sleep 60` would only hold you up\.\nYou will be notified automatically when it exits.*end your turn.*Running: 1 `sleep 30`\.$/,
 		);
 		assert.equal(text(results[3]), "short\n");
 		assert.equal(text(results[4]), "looped\n");
@@ -370,7 +299,7 @@ test("a foreground sleep is refused, and the answer points at the running tasks"
 	}
 });
 
-test("the tool text says when a command moves to the background, what the flag saves, and not to poll", async () => {
+test("the tool text says what the timeout does, that exits are notified, and not to poll", async () => {
 	const tools: Array<{ name: string; description?: string; parameters?: any }> = [];
 	let prompt = "";
 	const h = await harness([
@@ -385,62 +314,39 @@ test("the tool text says when a command moves to the background, what the flag s
 	]);
 	try {
 		await h.session.prompt("hi");
+		assert.deepEqual(
+			tools.map((tool) => tool.name),
+			["bash"],
+			"bash is the only tool: nothing to poll or wait with",
+		);
 		const bashTool = tools.find((tool) => tool.name === "bash");
 		const { run_in_background, timeout, description } = bashTool?.parameters?.properties ?? {};
-		assert.match(
-			bashTool?.description ?? "",
-			/still running after 1s is not killed: it keeps running as a background task.*run_in_background: true starts it in the background right away/s,
-		);
-		assert.match(
-			run_in_background?.description ?? "",
-			/right away \(returning after about 1s, with any startup error\) instead of after 1s/,
-		);
-		assert.match(
-			timeout?.description ?? "",
-			/also once it runs in the background .*leave it unset for servers/,
-		);
-		assert.match(description?.description ?? "", /5-10 words/);
 		assert.deepEqual(Object.keys(bashTool?.parameters?.properties ?? {}), [
 			"command",
 			"timeout",
 			"run_in_background",
 			"description",
 			"cwd",
-			"ready",
-			"notify",
-		]);
-		assert.deepEqual(Object.keys(bashTool?.parameters?.properties?.ready?.properties ?? {}), [
-			"port",
-			"host",
-			"log",
-			"timeout",
-		]);
-		assert.deepEqual(
-			tools.map((tool) => tool.name).filter((name) => name !== "bash"),
-			["tasks"],
-			"the tasks tool is registered beside bash",
-		);
-		const tasksTool = tools.find((tool) => tool.name === "tasks");
-		assert.match(tasksTool?.description ?? "", /Manage the background tasks of the bash tool/);
-		assert.deepEqual(Object.keys(tasksTool?.parameters?.properties ?? {}), [
-			"verb",
-			"id",
-			"timeout",
 		]);
 		assert.match(
 			bashTool?.description ?? "",
-			/`tasks` lists them, `tasks output <id>` shows new output, `tasks peek <id>` its recent output without marking it read, `tasks wait <id>` waits for one to exit until it does \(at most 600s\), `tasks wait` for the next one to exit, `tasks stop <id>` stops one/,
+			/still running after its timeout \(default 1s\) is not killed: it moves to the background .*notified automatically.*Don't poll or sleep .*`kill -- -<pid>`/s,
 		);
-		assert.match(prompt, /Don't sleep, poll or guess timeouts to wait for a background task/);
-		assert.match(prompt, /end your turn — the task keeps running across turns/);
-		assert.match(prompt, /Only a server the user wants left running should outlive your reply/);
+		assert.match(
+			timeout?.description ?? "",
+			/^Seconds to wait before the command moves to the background \(default 1, at most 600\); it is not killed\. With run_in_background: kill it/,
+		);
+		assert.match(run_in_background?.description ?? "", /you are notified when it exits/);
+		assert.match(description?.description ?? "", /5-10 words/);
 		assert.match(
 			prompt,
-			/Start a server with `ready`, such as `ready: \{port: 3000\}`.*so you need no curl loop/,
+			/You will be notified automatically when it exits, with its output\. Don't poll/,
 		);
-		assert.match(prompt, /Watch a running task with notify instead of polling/);
+		assert.match(prompt, /or end your turn and you will be re-invoked when it exits/);
+		assert.match(prompt, /Only a server the user wants left running should outlive your reply/);
 		assert.match(prompt, /Use `cwd` to run a command in another directory/);
 		assert.match(prompt, /don't append `; echo \$\?`, `\|\| true`/);
+		assert.doesNotMatch(prompt, /tasks (wait|output|stop)/);
 	} finally {
 		await h.close();
 	}
@@ -489,32 +395,55 @@ test("commands run without editors, pagers, credential prompts or stdin that nee
 	}
 });
 
-test("an explicit timeout still kills the command", async () => {
+test("a timeout moves a foreground command to the background, and kills a background one", async () => {
 	const h = await harness([
-		bash({ command: "tail -f /dev/null", timeout: "0.5" }),
-		fauxAssistantMessage("Done."),
+		bash({ command: "sleep 1.5; echo late", timeout: "0.5" }),
+		bash({ command: "tail -f /dev/null", run_in_background: true, timeout: 2 }),
+		bash({ command: "tail -f /dev/null", run_in_background: true, timeout: 0.5 }),
+		fauxAssistantMessage("Started."),
+		fauxAssistantMessage("Read the ends."),
+		fauxAssistantMessage("Read the rest."),
 	]);
 	try {
 		await h.session.prompt("go");
-		const [result] = toolResults(h.session);
-		assert.equal(result.isError, true);
-		assert.match(text(result), /Command timed out after 0\.5 seconds/);
+		const results = toolResults(h.session);
+		assert.match(
+			text(results[0]),
+			/^Still running after 0\.5s, so it continues in the background as task 1 /,
+		);
+		assert.match(text(results[1]), /\nIt is killed 2s after it started \(its timeout\)\.$/);
+		// A deadline before the start check kills it while the call still waits.
+		assert.equal(results[2].isError, true);
+		assert.match(text(results[2]), /Command timed out after 0\.5 seconds/);
+		await until(() => notices(h.session).join("\n").includes("killed after its 2s timeout"));
+		assert.match(
+			notices(h.session).join("\n"),
+			/Background task 1 `sleep 1\.5; echo late` exited with code 0/,
+		);
 	} finally {
 		await h.close();
 	}
 });
 
-test("a one-shot run says that tasks stop when it ends, and shutdown stops them", async () => {
+test("a one-shot run waits longer, says that tasks stop when it ends, and shutdown stops them", async () => {
 	const h = await harness(
-		[bash({ command: "sleep 30", run_in_background: true }), fauxAssistantMessage("Done.")],
+		[
+			bash({ command: "sleep 1.5; echo built" }),
+			bash({ command: "sleep 30", run_in_background: true }),
+			fauxAssistantMessage("Done."),
+		],
 		{ mode: "print" },
 	);
 	let pid: number | undefined;
 	try {
 		await h.session.prompt("go");
-		const [result] = toolResults(h.session);
-		assert.match(text(result), /This run ends when you finish and stops tasks still running then/);
-		pid = result.details.backgroundTask.pid;
+		const [built, server] = toolResults(h.session);
+		assert.equal(text(built), "built\n", "nothing to be notified of later, so the call waits");
+		assert.match(
+			text(server),
+			/This run ends when you finish and stops background tasks still running then/,
+		);
+		pid = server.details.backgroundTask.pid;
 		assert.ok(groupAlive(pid));
 	} finally {
 		await h.close();
@@ -728,12 +657,12 @@ test("quitting stops the tasks; a reload keeps them for the next runtime", async
 	}
 	try {
 		assert.ok(groupAlive(pid));
-		const next = await harness([tasks(""), fauxAssistantMessage("Listed.")], {
+		const next = await harness([fauxAssistantMessage("Listed.")], {
 			sessionManager: h.session.sessionManager as SessionManager,
 		});
 		try {
-			await next.session.prompt("what runs?");
-			assert.match(text(toolResults(next.session).at(-1) as never), /^1 {2}`sleep 30` {2}running/);
+			await next.session.prompt("/tasks");
+			assert.match(notices(next.session).at(-1) ?? "", /^1 {2}`sleep 30` {2}running/);
 		} finally {
 			await next.close("quit");
 		}
@@ -753,8 +682,6 @@ test("state.json tells other programs about the tasks, and a stop-<id> file stop
 	const h = await harness([
 		bash({ command: "sleep 30", description: "Hold the port", run_in_background: true }),
 		fauxAssistantMessage("Started."),
-		tasks("wait 1 --timeout 20"),
-		fauxAssistantMessage("Stopped."),
 	]);
 	try {
 		await h.session.prompt("start it");
@@ -773,20 +700,11 @@ test("state.json tells other programs about the tasks, and a stop-<id> file stop
 			[[1, "Hold the port", "running"]],
 		);
 		const calls = h.calls();
-		const waiting = h.session.prompt("wait for it");
-		await until(() => h.calls() === calls + 1);
 		writeFileSync(join(dir, "stop-1"), "");
 		await until(() => read().tasks[0].status === "killed");
 		assert.ok(!existsSync(join(dir, "stop-1")), "the request is consumed");
-		await waiting;
-		// A wait on a task the user stopped is not an error.
-		const waited = toolResults(h.session).at(-1);
-		assert.equal(waited?.isError, false);
-		assert.match(
-			text(waited as never),
-			/^Background task 1 Hold the port was stopped after \d+s\./,
-		);
 		await until(() => notices(h.session).length === 1);
+		assert.equal(h.calls(), calls, "a stop by the user does not wake the agent");
 		assert.match(notices(h.session)[0], /^The user stopped background task 1 Hold the port\./);
 	} finally {
 		if (previous === undefined) delete process.env.BB_THREAD_ID;
@@ -795,30 +713,15 @@ test("state.json tells other programs about the tasks, and a stop-<id> file stop
 	}
 });
 
-/** A TCP port nothing listens on right now. */
-async function freePort(): Promise<number> {
-	const { createServer } = await import("node:net");
-	return new Promise((resolve) => {
-		const server = createServer();
-		server.listen(0, "127.0.0.1", () => {
-			const { port } = server.address() as { port: number };
-			server.close(() => resolve(port));
-		});
-	});
-}
-
-test("a message from the user ends a foreground wait and a `tasks wait` early; the commands keep running", async () => {
+test("a message from the user ends a foreground wait early; the command keeps running", async () => {
 	const h = await harness([
-		// A timeout this short keeps the command in the foreground, so only the message can end the wait.
+		// The timeout holds the call for 6s, so only the message can end the wait sooner.
 		bash({ command: "sleep 3; echo slow", timeout: 6 }),
 		fauxAssistantMessage("Reading your message."),
-		bash({ command: "sleep 3; echo later", run_in_background: true }),
-		tasks("wait 2 --timeout 20"),
-		fauxAssistantMessage("Reading your second message."),
-		fauxAssistantMessage("Both ended."),
+		fauxAssistantMessage("It ended."),
 	]);
 	try {
-		let started = Date.now();
+		const started = Date.now();
 		const turn = h.session.prompt("go");
 		await sleep(1500);
 		await h.session.steer("one thing first");
@@ -830,26 +733,17 @@ test("a message from the user ends a foreground wait and a `tasks wait` early; t
 			/^Moved to the background early, as task 1 \(pid \d+\), to handle an incoming message; the command keeps running\./,
 		);
 		assert.equal(first.details.backgroundTask.status, "running");
-
-		started = Date.now();
-		const second = h.session.prompt("and now");
-		await until(() => toolResults(h.session).length === 2);
-		await sleep(300);
-		await h.session.steer("another thing");
-		await second;
-		const waited = toolResults(h.session)[2];
-		assert.ok(Date.now() - started < 2800, `the wait took ${Date.now() - started}ms`);
-		assert.match(
-			text(waited),
-			/^Stopped waiting to handle an incoming message; task 2 keeps running and you get a message when it exits\./,
-		);
 		await until(() => notices(h.session).length > 0 && h.session.isStreaming === false);
+		assert.match(
+			notices(h.session)[0],
+			/^Background task 1 `sleep 3; echo slow` exited with code 0/,
+		);
 	} finally {
 		await h.close();
 	}
 });
 
-test("a command whose short timeout comes soon after the wait stays in the foreground", async () => {
+test("a timeout longer than the default wait holds the call that long", async () => {
 	const h = await harness([
 		bash({ command: "sleep 1.5; echo done", timeout: 4 }),
 		fauxAssistantMessage("Done."),
@@ -859,91 +753,6 @@ test("a command whose short timeout comes soon after the wait stays in the foreg
 		const [result] = toolResults(h.session);
 		assert.equal(text(result), "done\n");
 		assert.equal(result.details?.backgroundTask, undefined);
-	} finally {
-		await h.close();
-	}
-});
-
-test("ready waits until a port accepts connections, and the server keeps running", async () => {
-	const port = await freePort();
-	const structured: unknown[] = [];
-	const server = `setTimeout(() => require("net").createServer().listen(${port}, "127.0.0.1", () => console.log("up")), 1500)`;
-	const h = await harness(
-		[bash({ command: `node -e '${server}'`, ready: { port } }), fauxAssistantMessage("Up.")],
-		{
-			structuredResults: structured,
-		},
-	);
-	try {
-		const started = Date.now();
-		await h.session.prompt("start it");
-		const [result] = toolResults(h.session);
-		assert.ok(Date.now() - started >= 1400, "it waited for the port");
-		assert.match(
-			text(result),
-			new RegExp(`^up\\n\\nReady: port ${port}\\.\\nCommand running in the background as task 1 `),
-		);
-		assert.equal(result.details.ready, "ready");
-		assert.equal((structured[0] as { ready?: boolean }).ready, true);
-		assert.equal(result.details.backgroundTask.status, "running");
-	} finally {
-		await h.close();
-	}
-});
-
-test("ready waits for a log line; it says when the server never got ready or exited first", async () => {
-	const port = await freePort();
-	const h = await harness([
-		bash({
-			command: 'echo booting; sleep 1.5; printf "\\033[32mListening on 1234\\033[0m\\n"; sleep 30',
-			ready: '{"log": "Listening on \\\\d+"}',
-		}),
-		bash({
-			command: "echo starting; sleep 30",
-			ready: { log: "never", timeout: 1.5 },
-			description: "Start the silent server",
-		}),
-		bash({ command: "echo bye", ready: { port } }),
-		bash({ command: "sleep 1.5; echo crashed >&2; exit 4", ready: { port, timeout: 10 } }),
-		bash({ command: "true", ready: { port: 70000 } }),
-		bash({ command: "echo string port", ready: { port: String(port), timeout: "1" } }),
-		fauxAssistantMessage("Done."),
-	]);
-	try {
-		await h.session.prompt("start them");
-		const results = toolResults(h.session);
-		assert.match(
-			text(results[0]),
-			/^booting\n.*Listening on 1234.*\n\nReady: the log matching \/Listening on \\d\+\/\.\n/,
-		);
-		assert.match(
-			text(results[1]),
-			/^starting\n\nNOT ready after 1\.5s: no output line matches \/never\/\. It keeps running\.\nCommand running in the background as task 2/,
-		);
-		assert.equal(results[1].isError, false);
-		assert.match(
-			text(results[2]),
-			new RegExp(`^bye\\n\\nNot ready: it exited before port ${port}\\.$`),
-		);
-		assert.equal(results[2].isError, true);
-		assert.match(
-			text(results[3]),
-			new RegExp(
-				`^crashed\\n\\nNot ready: it exited with code 4 after 2s before port ${port}\\.\\n\\nCommand exited with code 4$`,
-			),
-		);
-		assert.equal(results[3].isError, true);
-		assert.match(text(results[4]), /^Not run: ready\.port must be a TCP port, not 70000\.$/);
-		assert.match(
-			text(results[5]),
-			new RegExp(`^string port\\n\\nNot ready: it exited before port ${port}\\.$`),
-		);
-		await sleep(700);
-		assert.deepEqual(
-			notices(h.session),
-			[],
-			"a task that exited while the call waited for it sends no message",
-		);
 	} finally {
 		await h.close();
 	}
@@ -1003,81 +812,6 @@ test("tasks that end close together are reported in one message", async () => {
 	}
 });
 
-test("notify sends matching output lines while the task runs, without polling", async () => {
-	const h = await harness([
-		bash({
-			command: "echo idle; sleep 1.2; echo noise; sleep 0.8; echo ERROR: disk on fire; sleep 30",
-			notify: "ERROR",
-			run_in_background: true,
-		}),
-		fauxAssistantMessage("Watching."),
-		fauxAssistantMessage("Noted the error."),
-	]);
-	try {
-		await h.session.prompt("watch the build");
-		const [result] = toolResults(h.session);
-		assert.match(text(result), /^idle\n\nCommand running in the background as task 1 /);
-		await until(() => notices(h.session).some((notice) => notice.includes("ERROR: disk on fire")));
-		// The non-matching line printed after watching began never reaches the model.
-		const all = notices(h.session);
-		assert.equal(all.length, 1);
-		assert.ok(!/\nnoise/.test(all[0]), "the non-matching line was not reported");
-		assert.match(
-			all[0],
-			/^Background task 1 `echo idle; sleep 1\.2; echo noise; sleep 0\.8; echo ERROR: disk on fire; sleep 30` printed a line matching \/ERROR\/:\nERROR: disk on fire$/,
-		);
-	} finally {
-		await h.close();
-	}
-});
-
-test("a bad notify pattern is refused like a bad ready condition, in plain and JSON-object form", async () => {
-	const h = await harness([
-		bash({ command: "echo x", notify: "ERROR (" }),
-		bash({ command: "echo x", notify: '{"pattern": "ERROR ("}' }),
-		bash({
-			command: "echo idle; sleep 1.2; echo ERROR: parsed; sleep 30",
-			notify: '{"pattern": "ERROR"}',
-			run_in_background: true,
-		}),
-		fauxAssistantMessage("Watching."),
-		fauxAssistantMessage("Noted."),
-	]);
-	try {
-		await h.session.prompt("watch");
-		const results = toolResults(h.session).map(text);
-		assert.match(results[0], /^Not run: notify is not a valid regular expression/);
-		assert.match(results[1], /^Not run: notify is not a valid regular expression/);
-		await until(() => notices(h.session).some((notice) => notice.includes("ERROR: parsed")));
-		const notice = notices(h.session).find((n) => n.includes("ERROR: parsed"));
-		assert.match(notice, /printed a line matching \/ERROR\/:\nERROR: parsed$/);
-	} finally {
-		await h.close();
-	}
-});
-
-test("tasks peek shows recent output without marking it read", async () => {
-	const h = await harness([
-		bash({ command: "echo ready; sleep 5; echo tick; sleep 30", run_in_background: true }),
-		tasks("peek 1"),
-		tasks("output %1"),
-		fauxAssistantMessage("Done."),
-	]);
-	try {
-		await h.session.prompt("start it");
-		const results = toolResults(h.session).map(text);
-		assert.match(
-			results[1],
-			/^Task 1 `echo ready; sleep 5; echo tick; sleep 30` is still running \(for \d+s\)\.\nRecent output \(peeking marks nothing read; `tasks output 1` still returns everything you have not seen\):\nready\nFull output: /,
-		);
-		assert.doesNotMatch(results[1], /\ntick\n/, "the tick has not been printed yet");
-		// The peek consumed nothing: the output read still starts where the bash result ended.
-		assert.match(results[2], /No new output since you last saw its output\./);
-	} finally {
-		await h.close();
-	}
-});
-
 test("exit 1 from grep is explained as a normal result, not an error", async () => {
 	const h = await harness([
 		bash({ command: "echo hay; echo needle | grep pin" }),
@@ -1094,26 +828,6 @@ test("exit 1 from grep is explained as a normal result, not an error", async () 
 		);
 		assert.match(results[1], /`diff` exited with code 1: the inputs differ\./);
 		assert.doesNotMatch(results[2], /A normal result/);
-	} finally {
-		await h.close();
-	}
-});
-
-test("a failing command truncated to its end also shows where its output began", async () => {
-	const h = await harness([
-		bash({ command: "printf 'BEGIN failure marker\\n'; seq 1 4000; exit 1" }),
-		fauxAssistantMessage("Done."),
-	]);
-	try {
-		await h.session.prompt("run it");
-		const [result] = toolResults(h.session);
-		// Pi cut the shown output to its end and saved the full log; the head shows where it began.
-		assert.match(text(result), /\n\[Showing lines 2002-4001 of 4001\./);
-		assert.match(text(result), /^Beginning of the output:\nBEGIN failure marker\n[0-9]/);
-		assert.match(
-			text(result),
-			/\n\[\.\.\. 1981 more lines are in the full output; its end follows \.\.\.\]/,
-		);
 	} finally {
 		await h.close();
 	}
@@ -1140,7 +854,7 @@ test("a backgrounded command reports a null exit code, its pid and log path whil
 	}
 });
 
-test("the background notice says the timeout deadline counts from when the command started", async () => {
+test("the background notice says when a background command's timeout kills it", async () => {
 	const h = await harness([
 		bash({ command: "sleep 8", run_in_background: true, timeout: 300 }),
 		fauxAssistantMessage("Started."),
@@ -1148,61 +862,7 @@ test("the background notice says the timeout deadline counts from when the comma
 	try {
 		await h.session.prompt("run it");
 		const [result] = toolResults(h.session);
-		assert.match(
-			text(result),
-			/Its 300s timeout counts from when it started, so \d+s of it is already spent; it is killed when the deadline passes\./,
-		);
-	} finally {
-		await h.close();
-	}
-});
-
-test("the tasks tool answers with the same verbs as the bash command", async () => {
-	const h = await harness([
-		bash({ command: "echo ready; sleep 5; echo tick; sleep 30", run_in_background: true }),
-		tasksTool({ verb: "peek", id: "1" }),
-		tasksTool({ verb: "wait", id: 1, timeout: 1.5 }),
-		tasksTool({ command: "stop 1" }),
-		tasksTool({ verb: "bogus" }),
-		tasksTool({}),
-		fauxAssistantMessage("Done."),
-	]);
-	try {
-		await h.session.prompt("start and manage");
-		const results = toolResults(h.session).map(text);
-		assert.match(results[1], /^Task 1 `echo ready; sleep 5; echo tick; sleep 30` is still running/);
-		assert.match(results[2], /^Waited 1\.5s; it keeps running/);
-		assert.match(results[3], /^Stopped task 1/);
-		// A verb outside the schema is caught by validation, with the tool named.
-		assert.match(results[4], /^Validation failed for tool "tasks"/);
-		assert.equal(toolResults(h.session)[4].isError, true);
-		assert.match(
-			results[5],
-			/^1 {2}`echo ready; sleep 5; echo tick; sleep 30` {2}was stopped after/,
-		);
-	} finally {
-		await h.close();
-	}
-});
-
-test("tasks wait with no id waits for the next task to exit and names the rest", async () => {
-	const h = await harness([
-		bash({ command: "sleep 2.5; echo first-done", run_in_background: true }),
-		bash({ command: "sleep 6; echo second-done", run_in_background: true }),
-		tasksTool({ verb: "wait" }),
-		fauxAssistantMessage("Done."),
-	]);
-	try {
-		await h.session.prompt("start both and wait");
-		const results = toolResults(h.session).map(text);
-		assert.match(results[2], /^Background task 1 `sleep 2\.5; echo first-done` exited with code 0/);
-		assert.match(
-			results[2],
-			/\n\n1 task still running \(2\); end your turn and you will be re-invoked as each exits\.$/,
-		);
-		// The task the wait reported inline sends no second message; task 2 still will.
-		await sleep(700);
-		assert.deepEqual(notices(h.session), []);
+		assert.match(text(result), /\nIt is killed 300s after it started \(its timeout\)\.$/);
 	} finally {
 		await h.close();
 	}
