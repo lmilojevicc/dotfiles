@@ -49,6 +49,12 @@ type Options = {
 
 // Registry labels are data, never terminal control sequences or additional lines.
 const text = (value: string): string => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+/** Compact context size for the row badge: 128000 → "128k", 1048576 → "1M". */
+export const contextLabel = (tokens: number | undefined): string => {
+	if (!tokens || tokens <= 0) return "";
+	if (tokens >= 1e6) return `${Number((tokens / 1e6).toFixed(1))}M`;
+	return `${Math.round(tokens / 1000)}k`;
+};
 // Retain the viewport, moving only enough to reveal selection or clamp a resized/tail page.
 const windowStart = (offset: number, index: number, length: number, rows: number): number => {
 	const start = Math.max(0, Math.min(offset, length - rows));
@@ -85,7 +91,7 @@ export class ModelPickerComponent implements Component, Focusable {
 	constructor(options: Options) {
 		this.options = options;
 		this.favorites = options.favorites ?? [];
-		this.favoriteIds = favoriteIdentities(this.favorites, options.models);
+		this.favoriteIds = favoriteIdentities(this.favorites);
 		this.favoriteError = options.favoriteError;
 		this.matches = orderModels(options.models, this.favorites, options.current);
 		this.results = this.matches;
@@ -251,7 +257,7 @@ export class ModelPickerComponent implements Component, Focusable {
 			) {
 				try {
 					this.favorites = this.options.onToggleFavorite(model);
-					this.favoriteIds = favoriteIdentities(this.favorites, this.options.models);
+					this.favoriteIds = favoriteIdentities(this.favorites);
 					this.favoriteError = undefined;
 					// Refresh membership only. Re-ranking is reserved for query/scope changes or reopen.
 					if (this.scope.kind === "favorites") {
@@ -452,7 +458,7 @@ export class ModelPickerComponent implements Component, Focusable {
 			rows,
 		);
 		this.resultOffset = windowStart(this.resultOffset, this.selected, this.results.length, rows);
-		const providerWidth = twoPane ? Math.min(26, Math.floor(contentWidth / 3)) : contentWidth;
+		const providerWidth = twoPane ? Math.min(22, Math.floor(contentWidth / 3)) : contentWidth;
 		const rule = (top: boolean) => {
 			if (!twoPane) return theme.fg("border", `├${"─".repeat(width - 2)}┤`);
 			const left = providerWidth + 2,
@@ -477,13 +483,27 @@ export class ModelPickerComponent implements Component, Focusable {
 						? this.matches.filter((model) => this.isFavorite(model)).length
 						: this.counts.get(provider.provider);
 			const suffix = ` (${count})`;
-			const label =
-				clip(
-					`${active ? "› " : "  "}${text(scopeLabel(provider))}`,
-					providerWidth - visibleWidth(suffix),
-				) + suffix;
-			return active ? theme.fg("accent", theme.bold(label)) : theme.fg("muted", label);
+			const name = truncateToWidth(
+				`${active ? "› " : "  "}${text(scopeLabel(provider))}`,
+				Math.max(0, providerWidth - visibleWidth(suffix)),
+				"…",
+			);
+			return active
+				? theme.fg("accent", theme.bold(name + suffix))
+				: theme.fg("text", name) + theme.fg("dim", suffix);
 		};
+		const modelWidth = twoPane ? contentWidth - providerWidth - 3 : contentWidth;
+		const rowLabel = (model: PickerModel) =>
+			text(this.scope.kind === "provider" ? model.id : modelLabel(model));
+		// Badges (context size, reasoning) take 13 columns; drop them rather than squeeze names
+		// below 32 columns unless every visible name still fits beside them.
+		const longest = Math.max(
+			0,
+			...this.results
+				.slice(this.resultOffset, this.resultOffset + rows)
+				.map((model) => visibleWidth(rowLabel(model))),
+		);
+		const badgeColumn = modelWidth - 5 - 13 >= Math.min(32, longest);
 		const modelLine = (index: number, size: number): string => {
 			const model = this.results[index];
 			if (!model)
@@ -503,11 +523,25 @@ export class ModelPickerComponent implements Component, Focusable {
 					: "";
 			const current = this.options.current && modelKey(model) === modelKey(this.options.current);
 			const active = index === this.selected && this.pane === "models";
-			const label = text(this.scope.kind === "provider" ? model.id : modelLabel(model));
-			return clip(
+			// Columns: marker, favorite, current, name (ellipsized), then right-aligned badges.
+			const prefix =
 				(active ? theme.fg("accent", "›") : " ") +
-					` ${this.isFavorite(model) ? "★" : " "}${current ? "*" : " "} ` +
-					(active ? theme.bold(label) : current ? theme.fg("success", label) : label),
+				` ${this.isFavorite(model) ? "★" : " "}${current ? "*" : " "} `;
+			const badges = `${contextLabel(model.contextWindow).padStart(5)} ${model.reasoning ? "think" : "     "}`;
+			const labelWidth = badgeColumn ? size - 5 - badges.length - 2 : size - 5;
+			const label = truncateToWidth(rowLabel(model), Math.max(0, labelWidth), "…");
+			const name = active
+				? theme.bold(theme.fg("accent", label))
+				: current
+					? theme.fg("success", label)
+					: theme.fg("text", label);
+			return clip(
+				prefix +
+					(badgeColumn
+						? name +
+							" ".repeat(Math.max(0, labelWidth - visibleWidth(label) + 2)) +
+							theme.fg(active ? "muted" : "dim", badges)
+						: name),
 				size,
 			);
 		};
@@ -515,18 +549,23 @@ export class ModelPickerComponent implements Component, Focusable {
 			const body = twoPane
 				? fill(providerLine(this.providerOffset + row), providerWidth) +
 					theme.fg("borderMuted", " │ ") +
-					modelLine(this.resultOffset + row, contentWidth - providerWidth - 3)
+					modelLine(this.resultOffset + row, modelWidth)
 				: this.pane === "providers"
 					? providerLine(this.providerOffset + row)
 					: modelLine(this.resultOffset + row, contentWidth);
 			lines.push(framed ? bordered(body) : clip(body));
 		}
 		if (framed) lines.push(rule(false));
-		lines.push(
-			...footerLines.map((line) =>
-				framed ? bordered(theme.fg("dim", line)) : theme.fg("dim", line),
-			),
-		);
+		// Dim hints with the key in bold: "**Enter** save · **Esc** close".
+		const footer = (line: string) =>
+			theme.fg(
+				"dim",
+				line
+					.split(" · ")
+					.map((hint) => hint.replace(/^\S+/, (key) => theme.bold(key)))
+					.join(" · "),
+			);
+		lines.push(...footerLines.map((line) => (framed ? bordered(footer(line)) : footer(line))));
 		if (framed) lines.push(theme.fg("border", `╰${"─".repeat(width - 2)}╯`));
 		if (this.pane === "models" && this.getSelectedModel())
 			this.visibleSelection = modelKey(this.getSelectedModel()!);

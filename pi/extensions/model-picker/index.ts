@@ -46,7 +46,7 @@ export default function modelPicker(pi: ExtensionAPI): void {
 						vimMode,
 						favorites,
 						favoriteError,
-						onToggleFavorite: (model) => toggleFavorite(model, agentDir, models),
+						onToggleFavorite: (model) => toggleFavorite(model, agentDir),
 						theme,
 						keybindings,
 						// Reserve vertical inset here, not via host margin: Pi can place a fixed
@@ -66,7 +66,8 @@ export default function modelPicker(pi: ExtensionAPI): void {
 				{
 					overlay: true,
 					overlayOptions: {
-						width: "95%",
+						// Pi clamps this to the terminal minus margins; beyond ~80 columns rows are just padding.
+						width: 80,
 						maxHeight: "85%",
 						margin: { left: 1, right: 1 },
 						anchor: "center",

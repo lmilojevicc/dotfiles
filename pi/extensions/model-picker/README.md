@@ -30,7 +30,32 @@ This is a small modal list navigator, not a full Vim editor or motion system. Mo
 
 ## Layout
 
-The tasks-inspired floating overlay is centered at 95% terminal width and at most 85% height / 22 rows, with inset spacing, a rounded frame, one-cell inner padding and muted pane/rule dividers. Its small title and lighter `›` (U+203A) accent chevron / bold selection replace a heavy row background; the chevron keeps a separated two-cell provider marker column and five-cell model marker column, with independent favorite/current indicators. Physical glyph size depends on the terminal font; no font-size change is made; the active sidebar scope stays accented even while browsing models. It uses the active Pi theme and stays above host widgets/footer instead of competing for editor space. Narrow or short terminals show only the focused pane and progressively omit decoration; Tab still switches panes. Whole footer hints prioritize Enter save (or back to models) and Escape clear/close in navigation, and Enter/Esc navigate in SEARCH. NORMAL also shows `/ search` and, when space permits, `j/k` and `h/l` hints without adding metadata rows. `[session]` identifies a restricted catalogue. The unframed component supports 20 columns × 4 rows (long remapped keys may need more); the host must also have room for the overlay inset. Insufficient space shows “Resize required”, disables editing/navigation/confirmation/favorite toggles, and allows Escape to close. Raw terminal resize before repaint also disables mutations until a new usable frame is visible. Confirmation and favorite toggles wait until the selected row has rendered. Retained viewports minimally reveal selection and clamp on resize/tail removal; page keys use the actual body row count. Frame height stays stable across membership changes, including empty Favorites. Identifiers are width-clipped safely, and the search Input retains Pi cursor/IME support. Rows show model IDs within a provider, or provider/ID in All and Favorites. The hidden sidebar's scope appears once on narrow layouts. Redundant pane headings, browsing tutorials and permanent model metadata rows are omitted; the footer adapts to available width.
+A centered floating overlay, 80 columns wide at most (narrower terminals get their width minus a one-column inset each side) and at most 85% height / 22 rows. It has a rounded frame, a provider sidebar (All, Favorites, providers with live counts) and a model list, drawn with the active Pi theme:
+
+```
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ● Model picker                                                               │
+│ / search: >                                                                  │
+├────────────────────────┬─────────────────────────────────────────────────────┤
+│ › All (7)              │   ★  anthropic/claude-sonnet-5-5         128k think │
+│   Favorites (2)        │ › ★* anthropic/claude-opus-5-5           128k think │
+│   anthropic (3)        │      anthropic/claude-haiku-5-5          128k think │
+│   google (1)           │      google/gemini-3-pro                 2.1M think │
+│   openai (2)           │      openai/gpt-6                          1M       │
+│   openrouter (1)       │      openai/gpt-6-mini-extremely-long…   128k think │
+│                        │      openrouter/deepseek/deepseek-v4     128k think │
+├────────────────────────┴─────────────────────────────────────────────────────┤
+│ Enter save · Esc close · / search · j/k move · h/l pane · Tab pane           │
+│ Ctrl+F favorite                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+- Model rows are columns: `›` selection marker (accent), `★` favorite, `*` current session model, the name (provider/ID in All and Favorites, ID inside a provider) ellipsized with `…`, then dim badges for context window and `think` (reasoning). The selected name is accent + bold; the current model is green; secondary info is dim.
+- Badges drop out when keeping them would squeeze names below 32 columns and a visible name would not fit beside them.
+- The active sidebar scope stays accented while browsing models; counts are dim.
+- Footer hints are dim with the key in bold, packed whole (never truncated): Enter save (or back to models) and Escape clear/close first, then Vim and Tab/Ctrl+F hints as space allows. In Vim SEARCH the footer is `Enter/Esc navigate`.
+- `[session]` marks a restricted catalogue. Below 64 columns only the focused pane shows (its scope in the title); decoration is dropped on very small terminals. The unframed component needs 20 columns × 4 rows; smaller shows “Resize required” and accepts only Escape.
+- Input is ignored until a frame at the current terminal size has rendered, and confirm/favorite toggles act only on a visibly rendered row. Viewports move only enough to reveal the selection; page keys use the real body height; frame height stays stable when Favorites empties.
 
 ## Catalogue and defaults
 
@@ -46,23 +71,19 @@ Trusted **project settings override global defaults**. CLI options and restored 
 
 Existing malformed JSON and non-object global roots (arrays, null, scalars) are rejected before loading and checked again immediately before saving. Missing and empty files follow Pi's native semantics. Invalid JSON introduced before the native locked write is rejected by Pi without overwriting it.
 
-Pi 0.84.4 does not validate object roots inside its locked write, and its file storage is not exported through the public package API. A concurrent edit to a **valid JSON array** in the tiny interval after the final preflight check but before the queued native write can therefore be normalized/overwritten by Pi. Preflight validation cannot eliminate that native race. No private imports or alternate settings storage are used. Native writes also do not promise atomic-rename/crash durability.
+Pi (checked on 1.8.0) still does not validate object roots inside its locked write — an array root is silently rewritten as `{"0": …}` — and its file storage is not exported through the public package API. A concurrent edit to a **valid JSON array** in the tiny interval after the final preflight check but before the queued native write can therefore be normalized/overwritten by Pi. Preflight validation cannot eliminate that native race. No private imports or alternate settings storage are used. Native writes also do not promise atomic-rename/crash durability.
 
-## Favorites and legacy compatibility
+## Favorites
 
-Favorites use the existing `getAgentDir()/model-favorites.json` object with a `favorites` array of nonempty identity strings. New toggles write a JSON tuple `["provider","id"]`, which stays unique when a provider or ID contains a slash; the pre-tuple `provider/id` form is still accepted and never split, resolved against the picker's catalogue. Because that legacy join is ambiguous when one provider name contains a slash, a legacy entry stars every catalogue model it names, and toggling one of them off keeps the others starred by rewriting them as tuples. Legacy entries are only rewritten on an explicit toggle; opening never migrates the file. Unavailable favorites remain stored but cannot broaden the cached/session-constrained catalogue. New favorites append; removing and readding moves them to the end. There are no favorite sections or management screens, and native `/model` stays untouched.
+Favorites live in `getAgentDir()/model-favorites.json`: an object whose `favorites` array holds JSON tuple strings `["provider","id"]`, which stay unique when a provider or ID contains a slash. Other strings are kept in the file but star nothing. Unavailable favorites remain stored but cannot broaden the cached/session-constrained catalogue. New favorites append; removing and readding moves them to the end. There are no favorite sections or management screens, and native `/model` stays untouched.
 
 Opening reads without writing. Only an explicit Ctrl+F toggle writes; cancel and default-model save do not touch favorites. Each toggle rereads the file, preserves unrelated JSON fields and unavailable IDs, then uses a same-directory temporary file and atomic rename, retaining existing permissions and cleaning temporary files on failure. A missing file (or missing `favorites` field in an object) is empty. Invalid JSON, non-object roots, malformed arrays/members and unreadable files are rejected without repair, migration or deletion. Symlinks/non-regular files are refused; read-only files can be read but cannot be replaced. Correct the file/access externally and retry or reopen. Errors remain visible without preventing browsing or default-model saving; stars update only after successful persistence. At minimum height, a compact favorites-error search prefix preserves the row, cursor and primary controls.
 
 Atomic replacement is **not multi-process locking** or crash durability: simultaneous external writers can still race between the fresh read and rename, losing an intervening update or changing the target's type/permissions. There is no background synchronization; reopen to pick up external changes, or toggle to reread. This is deliberately not a new storage engine.
 
-## Replacing the old extension
+## Deployment
 
-The old `model-favorites` prototype-patching extension has been removed; its saved favorites are reused by this standalone picker.
-
-Deployment uses the existing directory-wide extensions symlink **plus the new config link**: `dotty.toml` maps package `pi` source `model-picker.json` to `~/.pi/agent/model-picker.json`. Integrate the code into the active checkout, check that the destination is absent (including dangling symlinks), then install that link without overwriting existing configuration. No settings changes are needed. The static dotty home target does not follow `PI_CODING_AGENT_DIR`; custom agent-directory deployments need their own config file or link. Without the config link/file, the relocated loader intentionally defaults to `false`.
-
-Reload or restart Pi after deploying the relocated extension code; subsequent config edits need only reopen the picker. **Fully restart Pi after replacing the old `model-favorites` extension** to remove any old in-process selector patches. `/reload` alone cannot undo patches installed by the removed extension. Worktrees are not automatically deployed by the home symlink.
+The extension loads through the directory-wide extensions symlink; `dotty.toml` also links `pi/model-picker.json` to `~/.pi/agent/model-picker.json`. That static target does not follow `PI_CODING_AGENT_DIR`; a custom agent directory needs its own config file (without one, `vimMode` defaults to `false`). Reload Pi after changing the extension code; config edits need only a reopen.
 
 ## Tests
 
@@ -71,4 +92,4 @@ npm --prefix pi/extensions/model-picker test
 npm --prefix pi/extensions/prefix-keybinds test
 ```
 
-Tests use Node's built-in runner, the globally installed Pi runtime/TUI and temporary agent-root config fixtures and favorites/SettingsManager directories (HOME and PI_CODING_AGENT_DIR are isolated before imports/opening); no dependency installs, model requests or real user configuration reads/writes. Runtime tests load both extensions through Pi's real loader, check native selector prototype stability, and drive the installed TUI/host overlay through an in-memory terminal with a ten-line below-editor widget. They exercise call-time agent-directory overrides, scratch default-home paths, read-only config symlinks, ignored stale package/project config, fresh true/false/invalid/absent config on command and prefix reopen, Vim state/key priorities, literal and fragmented paste, focus/hardware cursor/IME behavior, dark/light fixed chevron columns, stable viewports, real collapsed paste storage, direct prefix dispatch during streaming/compaction, cancel/confirm/errors, resize visibility, and the installed AgentSession mutation-before-throw path. No physical PTY or live model service is exercised. Node must support `--experimental-strip-types` and `module.registerHooks` (tested with Node 26.8.1 / Pi 0.84.4).
+Tests use Node's built-in runner, the globally installed Pi runtime/TUI and temporary agent-root config fixtures and favorites/SettingsManager directories (HOME and PI_CODING_AGENT_DIR are isolated before imports/opening); no dependency installs, model requests or real user configuration reads/writes. Runtime tests load both extensions through Pi's real loader, check native selector prototype stability, and drive the installed TUI/host overlay through an in-memory terminal with a ten-line below-editor widget. They exercise call-time agent-directory overrides, scratch default-home paths, read-only config symlinks, ignored stale package/project config, fresh true/false/invalid/absent config on command and prefix reopen, Vim state/key priorities, literal and fragmented paste, focus/hardware cursor/IME behavior, dark/light fixed chevron columns, stable viewports, real collapsed paste storage, direct prefix dispatch during streaming/compaction, cancel/confirm/errors, resize visibility, and the installed AgentSession mutation-before-throw path. No physical PTY or live model service is exercised. Node must support `--experimental-strip-types` and `module.registerHooks` (tested with Node 26 / Pi 1.8.0).

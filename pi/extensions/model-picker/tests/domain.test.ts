@@ -87,7 +87,7 @@ test("stored favorite order wins within search tiers but not over exact/substrin
 	const otherFavorite = model("q", "sonnet"),
 		rest = [model("p", "soonnnet"), model("p", "sometonnet")];
 	const entries = [fuzzyFavorite, substring, exact, otherFavorite, ...rest];
-	const favorites = ["p/soon-net", "q/sonnet", "p/sonnet"];
+	const favorites = ['["p","soon-net"]', '["q","sonnet"]', '["p","sonnet"]'];
 	const ranked = searchModels(entries, "sonnet", favorites);
 	assert.deepEqual(ranked.slice(0, 4), [otherFavorite, exact, substring, fuzzyFavorite]);
 	assert.deepEqual(
@@ -104,7 +104,11 @@ test("empty-query order is saved favorites, current nonfavorite, then provider/I
 		beta = model("b", "shared");
 	const entries = [beta, second, alpha, current, first],
 		original = [...entries];
-	const sorted = orderModels(entries, ["missing/model", "b/vendor/id", "a/shared"], current);
+	const sorted = orderModels(
+		entries,
+		["missing/model", '["b","vendor/id"]', '["a","shared"]'],
+		current,
+	);
 	assert.deepEqual(searchModels(sorted, ""), [first, second, current, alpha, beta]);
 	assert.deepEqual(entries, original);
 });

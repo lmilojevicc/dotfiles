@@ -34,7 +34,7 @@ export function orderModels(
 	favorites: readonly string[],
 	current?: PickerModel,
 ): PickerModel[] {
-	const ranks = favoriteRanks(favorites, models);
+	const ranks = favoriteRanks(favorites);
 	return [...models].sort(
 		(a, b) =>
 			favoriteOrder(a, b, ranks) ||
@@ -48,12 +48,9 @@ export function orderModels(
 /** Canonical favorite ranks plus the rank used for every model that is not a favorite. */
 type FavoriteRanks = { byKey: Map<string, number>; after: number };
 
-function favoriteRanks(
-	favorites: readonly string[],
-	models: readonly PickerModel[],
-): FavoriteRanks {
-	// Stored order of first appearance; legacy `provider/id` entries resolve against the catalogue.
-	return { byKey: favoriteIdentities(favorites, models), after: new Set(favorites).size };
+function favoriteRanks(favorites: readonly string[]): FavoriteRanks {
+	// Stored order of first appearance.
+	return { byKey: favoriteIdentities(favorites), after: new Set(favorites).size };
 }
 
 function favoriteOrder(a: PickerModel, b: PickerModel, { byKey, after }: FavoriteRanks): number {
@@ -66,7 +63,7 @@ export function searchModels(
 	favorites: readonly string[] = [],
 ): PickerModel[] {
 	if (!query.trim()) return [...models];
-	const ranks = favoriteRanks(favorites, models);
+	const ranks = favoriteRanks(favorites);
 	// Include punctuation-insensitive exact/substring matches even when raw fuzzy matching misses.
 	const fuzzy = fuzzyFilter([...models], query, (model) => `${modelLabel(model)} ${model.name}`);
 	const matches = new Map(fuzzy.map((model) => [modelKey(model), model]));

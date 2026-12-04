@@ -282,7 +282,7 @@ test("installed StdinBuffer safely reassembles byte-fragmented paste start befor
 });
 
 test("Vim focus follows host focus AND search; mode changes request render but do not jump viewport or rerank favorites", () => {
-	const f = setup({ favorites: ["beta/model-20"], onToggleFavorite: () => [] });
+	const f = setup({ favorites: ['["beta","model-20"]'], onToggleFavorite: () => [] });
 	f.component.handleInput("\x06");
 	f.component.render(100);
 	assert.equal(
