@@ -1,4 +1,4 @@
-// Adapted from codex-enhanced; see the MIT notice in index.ts.
+// Adapted from the former codex-enhanced extension; see the MIT notice in index.ts.
 import {
 	displayText,
 	isRecord,

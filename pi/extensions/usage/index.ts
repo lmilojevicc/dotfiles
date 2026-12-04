@@ -1,6 +1,6 @@
 /*
  * Codex quota parsing, bounded fetching and the tab-frame conventions are adapted from the
- * local codex-enhanced extension, itself adapted from @howaboua/pi-codex-conversion 3.0.14:
+ * former local codex-enhanced extension, itself adapted from @howaboua/pi-codex-conversion 3.0.14:
  * https://github.com/IgorWarzocha/howaboua-pi-stuff/tree/d2e9b82f8abafa24f8488d5211f8307ea4815edb/packages/pi-codex-conversion
  *
  * MIT License — Copyright © 2026 Umberto B.
