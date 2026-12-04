@@ -1,6 +1,6 @@
 # Todo for Pi
 
-Private Pi 0.84.4 extension for session-branch-native todo tracking.
+Private Pi extension for session-branch-native todo tracking.
 
 - One model tool: `todo` (`create`, `update`, `batch`, `list`, `get`, `delete`, `clear`)
 - Human command: `/todo`, using Pi-native todo and settings menus
@@ -9,7 +9,6 @@ Private Pi 0.84.4 extension for session-branch-native todo tracking.
 - Global Task Settings shared across projects in `<agent-dir>/todo-config.json`
 - Stable numeric IDs, optimistic revisions, one active todo, validated dependency DAG, and atomic batches
 - Tool-result snapshots for model changes and custom session entries for interactive changes
-- Legacy `@juicesharp/rpiv-todo` snapshot replay; a repair notice is appended to the branch once, so reloading or resuming does not repeat it
 
 The board supports arrows or `j`/`k`, `Enter` for details on one-pane layouts, `Tab` between wide panes, `/` search, `f` filter, `c` local completed visibility, lowercase `d` for confirmed deletion, page keys for detail scrolling, and `Esc`/`q` to close. Search editing treats `d` as ordinary query text. It adapts from split panes at 96+ columns to compact one-pane layouts at 36+ columns. The board remains inspection-first; `/todo` provides all other human todo management.
 
@@ -17,9 +16,9 @@ The above-editor widget leaves one blank row after nonempty Todo content so adja
 
 ### Global Task Settings
 
-`/todo` → Settings saves each choice immediately for all projects in `<getAgentDir()>/todo-config.json` (normally `~/.pi/agent/todo-config.json`; respects `PI_CODING_AGENT_DIR`). While that file does not exist, settings are read from `tasks-config.json`, the name before the extension became `todo`; the first save writes `todo-config.json` with those settings and leaves the old file untouched. Display settings keep the existing JSON format: `collapseCompleted`, `showAll`, `maxVisible`, `sortOrder`, `hiddenAt`, and JSON-only `glyphs`. Defaults are completed todos expanded, show-all off, 10 visible todos, ID sort, hidden todos at the bottom, and built-in glyphs. Unknown global keys are retained.
+`/todo` → Settings saves each choice immediately for all projects in `<getAgentDir()>/todo-config.json` (normally `~/.pi/agent/todo-config.json`; respects `PI_CODING_AGENT_DIR`). Display settings keep the existing JSON format: `collapseCompleted`, `showAll`, `maxVisible`, `sortOrder`, `hiddenAt`, and JSON-only `glyphs`. Defaults are completed todos expanded, show-all off, 10 visible todos, ID sort, hidden todos at the bottom, and built-in glyphs. Unknown global keys are retained.
 
-Legacy project `.pi/tasks-config.json` files are ignored, left untouched, and not automatically imported. A symlinked agent directory is supported, but the config file itself must be a regular file, not a symlink. Missing or invalid global settings fall back to defaults; saving refuses malformed, unreadable, or unsafe existing files rather than overwriting them.
+Project `.pi/tasks-config.json` files are ignored and left untouched. A symlinked agent directory is supported, but the config file itself must be a regular file, not a symlink. Missing or invalid global settings fall back to defaults; saving refuses malformed, unreadable, or unsafe existing files rather than overwriting them.
 
 Successful menu changes apply to the current session immediately. Other running sessions pick them up on their next session start (including new/resume/fork) or `/reload`, not through live synchronization. Escape closes the menu without undoing saved choices. `Ctrl+Shift+T` and the board's search/filter/completed-visibility controls remain temporary views, not global settings. Task truth remains exclusively in session branches.
 

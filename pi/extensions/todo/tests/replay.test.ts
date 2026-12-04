@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MIGRATION_ENTRY, replayBranch, STATE_ENTRY, SYNC_MESSAGE } from "../src/state/replay.ts";
+import { replayBranch, STATE_ENTRY, SYNC_MESSAGE } from "../src/state/replay.ts";
 import { snapshot, task } from "./helpers.ts";
 
 test("replay reads only the newest snapshot, not every snapshot in a long branch", () => {
@@ -57,18 +57,10 @@ test("replay still reports the newest unannounced human revision in a long branc
 	assert.equal(replay.pendingHumanRevision, 2, "an invalid newer entry must not announce itself");
 });
 
-test("latest valid snapshot wins across mixed tool, legacy, and custom entries", () => {
+test("latest valid snapshot wins across mixed tool and custom entries", () => {
 	const modern = snapshot([task(1)], 2);
 	const human = snapshot([task(1), task(2)], 3);
 	const replay = replayBranch([
-		{
-			type: "message",
-			message: {
-				role: "toolResult",
-				toolName: "todo",
-				details: { tasks: [{ id: 9, subject: "legacy", status: "pending" }], nextId: 10 },
-			},
-		},
 		{ type: "message", message: { role: "toolResult", toolName: "todo", details: modern } },
 		{
 			type: "message",
@@ -91,7 +83,7 @@ test("latest valid snapshot wins across mixed tool, legacy, and custom entries",
 	assert.equal(replay.pendingHumanRevision, 3);
 });
 
-test("modern tool snapshots with invalid revisions are skipped without legacy fallback", () => {
+test("tool snapshots with invalid revisions are skipped", () => {
 	const valid = snapshot([task(1)], 2);
 	for (const schemaVersion of [1, 99]) {
 		const replay = replayBranch([
@@ -110,7 +102,7 @@ test("modern tool snapshots with invalid revisions are skipped without legacy fa
 	}
 });
 
-test("malformed modern blocked-active tool snapshots are skipped rather than repaired as legacy", () => {
+test("malformed blocked-active tool snapshots are skipped", () => {
 	const valid = snapshot([task(7)], 2);
 	const invalid = snapshot([task(1), task(2, "in_progress", [1])], 3);
 	const replay = replayBranch([
@@ -119,7 +111,6 @@ test("malformed modern blocked-active tool snapshots are skipped rather than rep
 	]);
 	assert.equal(replay.snapshot.revision, 2);
 	assert.equal(replay.snapshot.tasks[0]?.id, 7);
-	assert.equal(replay.migrationWarning, undefined);
 });
 
 test("human synchronization revisions replay without repeating an announcement", () => {
@@ -153,30 +144,6 @@ test("replay rejects modern snapshots with an active task blocked by a pending p
 	assert.equal(replay.snapshot.tasks[0]?.id, 7);
 });
 
-test("replay migrates and demotes a legacy active dependent with a pending prerequisite", () => {
-	const replay = replayBranch([
-		{
-			type: "message",
-			message: {
-				role: "toolResult",
-				toolName: "todo",
-				details: {
-					nextId: 3,
-					tasks: [
-						{ id: 1, subject: "Prerequisite", status: "pending" },
-						{ id: 2, subject: "Dependent", status: "in_progress", blockedBy: [1] },
-					],
-				},
-			},
-		},
-	]);
-	assert.deepEqual(
-		replay.snapshot.tasks.map((entry) => entry.status),
-		["pending", "pending"],
-	);
-	assert.deepEqual(replay.snapshot.tasks[1]?.blockedBy, [1]);
-});
-
 test("replay rejects snapshots that bypass string or metadata bounds", () => {
 	const valid = snapshot([task(1)], 1);
 	const oversizedSubject = snapshot([{ ...task(2), subject: "x".repeat(501) }], 2);
@@ -188,41 +155,4 @@ test("replay rejects snapshots that bypass string or metadata bounds", () => {
 	]);
 	assert.equal(replay.snapshot.revision, 1);
 	assert.equal(replay.snapshot.tasks[0]?.id, 1);
-});
-
-const legacyResult = (subject: string) => ({
-	type: "message",
-	message: {
-		role: "toolResult",
-		toolName: "todo",
-		details: {
-			nextId: 3,
-			tasks: [
-				{ id: 1, subject, status: "pending" },
-				{ id: 2, subject: "Dependent", status: "in_progress", blockedBy: [1] },
-			],
-		},
-	},
-});
-const notice = {
-	type: "custom",
-	customType: MIGRATION_ENTRY,
-	data: { warning: "Migrated legacy tasks: paused 1 extra active task." },
-};
-
-test("a reported-migration marker only covers the legacy snapshot it followed", () => {
-	const covered = replayBranch([legacyResult("First"), notice]);
-	assert.match(String(covered.migrationWarning), /^Migrated legacy tasks: /);
-	assert.equal(covered.migrationAnnounced, true);
-	// A newer legacy result is a new migration the user has not seen yet.
-	const fresh = replayBranch([legacyResult("First"), notice, legacyResult("Second")]);
-	assert.equal(fresh.snapshot.tasks[0]?.subject, "Second");
-	assert.equal(fresh.migrationAnnounced, undefined);
-	// A modern snapshot clears the notice entirely.
-	const modern = replayBranch([
-		legacyResult("First"),
-		{ type: "custom", customType: STATE_ENTRY, data: snapshot([task(1)], 1) },
-	]);
-	assert.equal(modern.migrationWarning, undefined);
-	assert.equal(modern.migrationAnnounced, undefined);
 });
