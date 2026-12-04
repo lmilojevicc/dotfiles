@@ -34,7 +34,7 @@ A centered floating overlay, 96 columns wide at most (narrower terminals get the
 
 ```
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ ›                                                                            │
+│ ❯                                                                            │
 ├────────────────────────┬─────────────────────────────────────────────────────┤
 │ › All (7)              │   ★  anthropic/claude-sonnet-5-5        think  128k │
 │   Favorites (2)        │ › ★* anthropic/claude-opus-5-5          think  128k │

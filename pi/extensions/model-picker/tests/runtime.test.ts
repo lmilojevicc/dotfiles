@@ -367,7 +367,10 @@ for (const name of ["dark", "light"])
 								);
 							}
 							assert.doesNotMatch(
-								plain.join("\n"),
+								// Model rows only: the search line, above them, has its own ❯ prompt.
+								plain
+									.filter((_, index) => index !== plain.findIndex((line) => line.includes("❯")))
+									.join("\n"),
 								/›[★*]|❯/,
 								"cursor never fuses with status markers",
 							);

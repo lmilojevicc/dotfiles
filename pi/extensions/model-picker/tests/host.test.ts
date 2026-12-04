@@ -298,7 +298,7 @@ test("actual host overlay composition keeps search, cursor and selected row visi
 		const state = f.tui.captureRenderState();
 		const cursorRow = state.hardwareCursorRow - state.previousViewportTop;
 		assert.ok(cursorRow >= 0 && cursorRow < f.terminal.rows);
-		assert.match(lines[cursorRow], /› /, "the cursor sits in the search field after the chevron");
+		assert.match(lines[cursorRow], /❯ /, "the cursor sits in the search field after the chevron");
 	};
 	assertVisible();
 	assert.match(f.tui.render(80).join("\n"), /below-editor widget 9/);
@@ -811,7 +811,7 @@ test("actual inset host guards raw resize before repaint, then reveals selection
 	const state = f.tui.captureRenderState();
 	assert.match(
 		f.screen()[state.hardwareCursorRow - state.previousViewportTop],
-		/› /,
+		/❯ /,
 		"the cursor sits in the search field after the chevron",
 	);
 	f.input("\x1b");
@@ -927,7 +927,7 @@ for (const prefix of [false, true])
 		const state = f.tui.captureRenderState();
 		assert.match(
 			f.screen()[state.hardwareCursorRow - state.previousViewportTop],
-			/› /,
+			/❯ /,
 			"the cursor sits in the search field after the chevron",
 		);
 		f.input("model");
