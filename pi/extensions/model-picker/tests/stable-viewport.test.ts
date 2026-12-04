@@ -105,7 +105,9 @@ for (const scope of ["all", "provider"] as const)
 				assert.equal(
 					f
 						.paint()
-						.find((line) => line.split(" │ ").at(-1)!.includes("›"))!
+						.map((line) => line.split(" │ ").at(-1)!)
+						// The selected model row, not the search field's chevron.
+						.find((line) => /model-\d+/.test(line) && line.includes("›"))!
 						.includes("★"),
 					expected,
 				);

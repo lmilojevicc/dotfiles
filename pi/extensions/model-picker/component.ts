@@ -407,28 +407,30 @@ export class ModelPickerComponent implements Component, Focusable {
 		}
 		// Mode transitions never change body capacity or the centered frame's height.
 		if (this.options.vimMode) while (footerLines.length < vimFooterRows) footerLines.push("");
-		const session = this.options.scoped ? " [session]" : "";
-		const heading =
-			clip(
-				twoPane || this.pane === "providers" ? "Model picker" : text(scopeLabel(this.scope)),
-				contentWidth - visibleWidth(session) - (framed ? 2 : 0),
-			) + session;
-		const title = (framed ? theme.fg("accent", "● ") : "") + theme.bold(heading);
+		// The header is just the search field after a chevron. A single pane names its scope first,
+		// and a scoped catalogue or a favorites error is noted beside it.
 		const compactError = !!this.favoriteError && (!framed || contentWidth < 60);
-		const titleLine =
-			title +
-			(this.favoriteError && !compactError
-				? theme.fg("warning", ` · ${text(this.favoriteError)}`)
-				: "");
+		const titleLine = [
+			[
+				!twoPane && this.pane === "models" ? theme.bold(text(scopeLabel(this.scope))) : "",
+				this.options.scoped ? theme.fg("muted", "[session]") : "",
+			]
+				.filter(Boolean)
+				.join(" "),
+			this.favoriteError && !compactError ? theme.fg("warning", text(this.favoriteError)) : "",
+		]
+			.filter(Boolean)
+			.join(theme.fg("dim", " · "));
 		const searchLabel = compactError
 			? theme.fg("warning", "Favorites error: ")
-			: theme.fg("muted", "Search: ");
+			: theme.fg("accent", "› ");
 		// The title and the search field share one line when the field keeps room to type;
 		// narrow pickers put the search on its own line.
-		const inline = visibleWidth(titleLine) + 2 + visibleWidth(searchLabel) + 12 <= contentWidth;
-		const lead = inline ? `${titleLine}  ${searchLabel}` : searchLabel;
+		const inline =
+			!titleLine || visibleWidth(titleLine) + 2 + visibleWidth(searchLabel) + 12 <= contentWidth;
+		const lead = titleLine && inline ? `${titleLine}  ${searchLabel}` : searchLabel;
 		const search = lead + this.input.render(Math.max(1, contentWidth - visibleWidth(lead)))[0];
-		const header = inline ? [search] : [titleLine, search];
+		const header = inline ? [search] : [clip(titleLine, contentWidth), search];
 		const overhead = header.length + footerLines.length + (framed ? 4 : 0);
 		if (
 			width < 20 ||

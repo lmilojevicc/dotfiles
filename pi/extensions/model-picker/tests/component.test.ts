@@ -249,8 +249,7 @@ for (const height of [1, 2, 3, 4])
 		for (const width of [7, 19, 20, 25, 80]) {
 			const lines = component.render(width);
 			const initial = component.getSelectedModel();
-			// Wide enough for the title and search on one line, a picker needs one row less.
-			if (width < 20 || height < (width >= 25 ? 3 : 4)) {
+			if (width < 20 || height < 3) {
 				assert.match(lines[0], /Resize/);
 				for (const key of [down, tab, "shared", "\r"]) component.handleInput(key);
 				assert.equal(component.getSelectedModel(), initial);
@@ -258,7 +257,7 @@ for (const height of [1, 2, 3, 4])
 				assert.equal(component.getQuery(), "");
 				assert.deepEqual(selected, []);
 			} else {
-				assert.match(lines.join("\n"), /Search:/);
+				assert.ok(lines.some((line) => line.includes(CURSOR_MARKER) && line.includes("› ")));
 				assert.match(lines.join("\n"), /›  \* beta\/shared/);
 				assert.match(lines.at(-1)!, /[Ee]nter.*save.*Esc close/);
 			}

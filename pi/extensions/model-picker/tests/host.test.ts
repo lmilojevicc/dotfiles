@@ -293,13 +293,12 @@ test("actual host overlay composition keeps search, cursor and selected row visi
 	await f.render();
 	const assertVisible = () => {
 		const lines = f.screen();
-		assert.match(lines.join("\n"), /Search:/);
 		assert.match(lines.join("\n"), /★\* (?:\x1b\[[0-9;]*m)*provider\/model-17/);
 		assert.ok(lines.every((line) => visibleWidth(line) <= f.terminal.columns));
 		const state = f.tui.captureRenderState();
 		const cursorRow = state.hardwareCursorRow - state.previousViewportTop;
 		assert.ok(cursorRow >= 0 && cursorRow < f.terminal.rows);
-		assert.match(lines[cursorRow], /Search:/);
+		assert.match(lines[cursorRow], /› /, "the cursor sits in the search field after the chevron");
 	};
 	assertVisible();
 	assert.match(f.tui.render(80).join("\n"), /below-editor widget 9/);
@@ -810,7 +809,11 @@ test("actual inset host guards raw resize before repaint, then reveals selection
 	];
 	assert.equal(f.component().getSelectedModel(), order[1 + pageRows]);
 	const state = f.tui.captureRenderState();
-	assert.match(f.screen()[state.hardwareCursorRow - state.previousViewportTop], /Search:/);
+	assert.match(
+		f.screen()[state.hardwareCursorRow - state.previousViewportTop],
+		/› /,
+		"the cursor sits in the search field after the chevron",
+	);
 	f.input("\x1b");
 	await running;
 	f.component().handleInput?.("\x06");
@@ -922,7 +925,11 @@ for (const prefix of [false, true])
 		assert.equal(f.frameLines().length, before);
 		assert.equal(f.cursorVisible(), true);
 		const state = f.tui.captureRenderState();
-		assert.match(f.screen()[state.hardwareCursorRow - state.previousViewportTop], /Search:/);
+		assert.match(
+			f.screen()[state.hardwareCursorRow - state.previousViewportTop],
+			/› /,
+			"the cursor sits in the search field after the chevron",
+		);
 		f.input("model");
 		await f.render();
 		f.input("\r");
