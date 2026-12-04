@@ -88,7 +88,6 @@ function open(
 	const stopped: TabJob[] = [];
 	const panel = new Panel(
 		registry,
-		() => ({}),
 		options.theme ?? plain,
 		state,
 		{
@@ -316,7 +315,6 @@ describe("background panel", () => {
 		const results: TabJob[] = [];
 		const panel = new Panel(
 			registry,
-			() => ({}),
 			plain,
 			{ showInactive: false },
 			{

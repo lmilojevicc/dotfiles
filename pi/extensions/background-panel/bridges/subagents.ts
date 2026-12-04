@@ -1,9 +1,8 @@
 /**
- * The Subagents tab: a reference provider for pi-subagents' async runs, built as a bridge (config
- * `bridges.piSubagents` in `background-panel.json`). It polls pi-subagents' `status` RPC about once
- * a second while the panel is active, and reads each run's `status.json` under its async-runs
- * directory for titles and steps; the workflow tree (a parent per multi-step run with `├─`/`└─`
- * children) travels as plain `parentId`/`order` fields. `stop` goes back through the RPC (one
+ * The Subagents tab: a reference provider for pi-subagents' async runs, built as a bridge. It polls
+ * pi-subagents' `status` RPC about once a second while the panel is active, and reads each run's
+ * `status.json` under its async-runs directory for titles and steps; the workflow tree (a parent
+ * per multi-step run with `├─`/`└─` children) travels as plain `parentId`/`order` fields. `stop` goes back through the RPC (one
  * step's `childId`, falling back to the whole run); `output` shows the step's own Pi session
  * (`sessionFile`) as markdown, its `output-<i>.log` as plain text, and a parent's markdown
  * overview. Depends on pi-subagents internals (the RPC channel and its runs layout); those can
@@ -240,7 +239,7 @@ export class PiSubagentsBridge {
 		this.publisher.onAction((request) => void this.handleAction(request));
 	}
 
-	/** Whether the panel wants this bridge's tab; the extension wiring drives this from its config. */
+	/** Whether the panel's session runs; the bridge polls only while it does. */
 	setActive(active: boolean): void {
 		if (active === this.active) return;
 		this.active = active;

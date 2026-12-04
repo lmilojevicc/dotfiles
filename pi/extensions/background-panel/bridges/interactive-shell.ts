@@ -1,8 +1,7 @@
 /**
  * The Terminals tab: a reference provider for pi-interactive-shell's background sessions, built as
- * a bridge (config `bridges.piInteractiveShell` in `background-panel.json`). That package publishes
- * no list over `pi.events`, but keeps its session manager on globalThis (so sessions survive
- * /reload); the bridge looks it up there on each poll and subscribes to its `onChange`. `open`
+ * a bridge. That package publishes no list over `pi.events`, but keeps its session manager on
+ * globalThis (so sessions survive /reload); the bridge looks it up there on each poll and subscribes to its `onChange`. `open`
  * (`attach`) hands the session to the package's own interactive overlay by sending `/attach <id>`
  * once the panel has closed; `output` peeks the session's tail read-only; `stop` (`kill`) kills it.
  * Depends on pi-interactive-shell internals (the globalThis manager key and `/attach`); those can
@@ -107,7 +106,7 @@ export class PiInteractiveShellBridge {
 		this.publisher.onAction((request) => void this.handleAction(request));
 	}
 
-	/** Whether the panel wants this bridge's tab; the extension wiring drives this from its config. */
+	/** Whether the panel's session runs; the bridge polls only while it does. */
 	setActive(active: boolean): void {
 		if (active === this.active) return;
 		this.active = active;

@@ -18,7 +18,8 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import bashImproved from "../../bash-enhanced/index.ts";
-import backgroundPanel, { STATUS_KEY } from "../index.ts";
+import { BACKGROUND_PANEL_STATUS_KEY as STATUS_KEY } from "../controller.ts";
+import backgroundPanel from "../index.ts";
 
 process.env.PI_BASH_WAIT_SECONDS ??= "1";
 
