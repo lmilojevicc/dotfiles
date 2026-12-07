@@ -1,6 +1,5 @@
 # Font
-font-family = Maple Mono NL
-font-family = IBM Plex Mono
+font-family = Maple Mono Upright NL
 font-codepoint-map = U+E1A0-U+E1B7=Herdr Agent Icons Max
 font-size = 16
 font-feature = -calt,-liga,-dlig
