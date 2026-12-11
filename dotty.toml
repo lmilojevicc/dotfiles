@@ -144,7 +144,10 @@ links = [{ source = ".", target = "~/.config/tmux" }]
 links = [{ source = ".", target = "~/.config/topgrade" }]
 
 [packages.vicinae]
-links = [{ source = ".", target = "~/.local/share/vicinae/themes" }]
+links = [
+	{ source = ".", target = "~/.local/share/vicinae/themes" },
+	{ source = "scripts", target = "~/.local/share/vicinae/scripts" },
+]
 
 [packages.wezterm]
 links = [{ source = ".", target = "~/.config/wezterm" }]

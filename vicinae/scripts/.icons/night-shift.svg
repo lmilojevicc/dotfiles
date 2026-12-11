@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5a6b8f" stop-opacity="0.95"/>
+      <stop offset="0.45" stop-color="#2b3550" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#0c1020" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.65"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/>
+    </linearGradient>
+    <radialGradient id="bloom" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+
+    <clipPath id="squircle">
+      <rect x="8" y="8" width="496" height="496" rx="112"/>
+    </clipPath>
+
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="frost" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" result="noise"/>
+      <feColorMatrix in="noise" type="matrix"
+        values="0 0 0 0 1
+                0 0 0 0 1
+                0 0 0 0 1
+                0 0 0 0.5 0"/>
+    </filter>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#squircle)">
+    <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#glass)"/>
+
+    <!-- frosted grain -->
+    <rect x="8" y="8" width="496" height="496" filter="url(#frost)" opacity="0.06"/>
+
+    <!-- top-lit bloom, like light bending through glass -->
+    <ellipse cx="256" cy="40" rx="250" ry="120" fill="url(#bloom)" filter="url(#soft)"/>
+
+    <!-- vertical sheen -->
+    <rect x="8" y="8" width="496" height="496" fill="url(#sheen)"/>
+
+    <!-- inner rim: bright top edge, darker bottom -->
+    <rect x="10.5" y="10.5" width="491" height="491" rx="110" fill="none"
+          stroke="url(#rim)" stroke-width="3"/>
+  </g>
+
+  <!-- lucide moon-star, 24x24 glyph scaled to 260 and centred -->
+  <g transform="translate(256 256) scale(10.4) translate(-12 -12)"
+     fill="none" stroke="#ffffff" stroke-width="1.55"
+     stroke-linecap="round" stroke-linejoin="round">
+    <g opacity="0.5" filter="url(#glow)" stroke-width="2.2">
+      <path d="M18 5h4"/>
+      <path d="M20 3v4"/>
+      <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>
+    </g>
+    <path d="M18 5h4"/>
+    <path d="M20 3v4"/>
+    <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>
+  </g>
+</svg>
